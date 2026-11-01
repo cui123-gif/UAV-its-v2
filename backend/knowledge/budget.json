@@ -1,0 +1,22 @@
+{
+  "title": "公路养护预算估算参考",
+  "version": "1.0",
+  "unit": "元",
+  "items": [
+    { "cls": "damage", "name": "坑槽修补", "unit": "㎡", "unit_price": 150, "note": "含开槽、填料、压实、封边，面积>5㎡单价降至120" },
+    { "cls": "damage", "name": "沥青灌缝", "unit": "米", "unit_price": 45, "note": "含开槽、清理、灌密封胶" },
+    { "cls": "slope", "name": "边坡锚杆加固", "unit": "根", "unit_price": 1800, "note": "含钻孔、注浆、锚杆（3m）、挂网" },
+    { "cls": "slope", "name": "挂网喷浆（边坡）", "unit": "㎡", "unit_price": 320, "note": "含锚杆、钢筋网、喷射C25混凝土10cm厚" },
+    { "cls": "rock", "name": "危岩清理", "unit": "立方米", "unit_price": 280, "note": "含爆破/机械凿除、外运" },
+    { "cls": "rock", "name": "防护网安装", "unit": "㎡", "unit_price": 180, "note": "GPS2型主动防护网，含锚杆" },
+    { "cls": "tree", "name": "倒伏树木清理", "unit": "株", "unit_price": 800, "note": "含吊装、外运" },
+    { "cls": "water", "name": "排水沟疏通", "unit": "米", "unit_price": 55, "note": "含清淤、高压冲洗" },
+    { "cls": "water", "name": "裂缝防水处理", "unit": "米", "unit_price": 85, "note": "含开槽、涂刷防水涂料、灌缝" },
+    { "cls": "ice", "name": "撒布融雪盐", "unit": "吨", "unit_price": 450, "note": "含材料、机械撒布" },
+    { "cls": "ice", "name": "路面防滑处置", "unit": "㎡", "unit_price": 35, "note": "金刚砂/沥青砂防滑罩面" },
+    { "cls": "tunnel", "name": "衬砌裂缝注浆", "unit": "米", "unit_price": 120, "note": "含钻孔、注浆胶、封堵" },
+    { "cls": "tunnel", "name": "隧道照明改造", "unit": "米", "unit_price": 180, "note": "LED灯具+线缆+施工" },
+    { "cls": "generic", "name": "交通管制（台班）", "unit": "台班", "unit_price": 2800, "note": "含反光锥、警示车、安全员" },
+    { "cls": "generic", "name": "无人机专项巡检", "unit": "公里", "unit_price": 35, "note": "含飞手、影像、AI检测、报告" }
+  ]
+}

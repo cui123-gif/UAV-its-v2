@@ -1,0 +1,95 @@
+# ============================================================
+#  UAV-ITS v2 容器编排（生产 / 整体演示）
+#  构建并启动： docker compose up -d --build
+#  停止：       docker compose down
+#  访问：       http://localhost:8080/
+#
+#  说明：本机开发请用根目录 start.bat（直连本机 MySQL、热更新）；
+#        本文件用于需要整体打包交付或部署到服务器的场景。
+#        三个 Dockerfile 的构建上下文都是仓库根目录，切勿单独拷贝到子目录使用。
+# ============================================================
+
+name: uav-its-v2
+
+services:
+  mysql:
+    image: mysql:8.0
+    container_name: uav-its-mysql
+    restart: unless-stopped
+    command:
+      --character-set-server=utf8mb4
+      --collation-server=utf8mb4_0900_ai_ci
+      --default-time-zone=+08:00
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-Root@uav2026}
+      MYSQL_DATABASE: uav_its
+      MYSQL_USER: uav_its
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:-uavits_dev_2026}
+      TZ: Asia/Shanghai
+    ports:
+      - "3306:3306"
+    volumes:
+      - mysql_data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p$$MYSQL_ROOT_PASSWORD --silent"]
+      interval: 10s
+      timeout: 5s
+      retries: 15
+
+  backend:
+    build:
+      context: .
+      dockerfile: deploy/Dockerfile.backend
+    container_name: uav-its-backend
+    restart: unless-stopped
+    depends_on:
+      mysql:
+        condition: service_healthy
+    environment:
+      APP_ENV: prod
+      HOST: 0.0.0.0
+      PORT: 9000
+      DATABASE_URL: mysql+pymysql://uav_its:${MYSQL_PASSWORD:-uavits_dev_2026}@mysql:3306/uav_its?charset=utf8mb4
+      AI_SERVICE_URL: http://ai-service:8000
+      UPLOAD_DIR: /app/uploads
+      IMAGE_MAX_MB: 50
+      JWT_SECRET: ${JWT_SECRET:-please-change-this-to-a-long-random-string}
+      JWT_ACCESS_EXPIRE_MIN: 120
+      JWT_REFRESH_EXPIRE_DAYS: 7
+      TZ: Asia/Shanghai
+    ports:
+      - "9000:9000"
+    volumes:
+      - uav_uploads:/app/uploads
+      - ./backend/knowledge:/app/knowledge:ro
+
+  ai-service:
+    build:
+      context: .
+      dockerfile: deploy/Dockerfile.ai
+    container_name: uav-its-ai
+    restart: unless-stopped
+    environment:
+      TZ: Asia/Shanghai
+    ports:
+      - "8000:8000"
+    volumes:
+      # 权重不进镜像：把训练好的 .onnx 放到 ./weights/ 下再启动
+      # 缺失权重时 /detect 返回 503（"模型未加载"），不会伪造结果
+      - ./weights:/app/weights:ro
+
+  frontend:
+    build:
+      context: .
+      dockerfile: deploy/Dockerfile.frontend
+    container_name: uav-its-frontend
+    restart: unless-stopped
+    depends_on:
+      - backend
+      - ai-service
+    ports:
+      - "8080:80"
+
+volumes:
+  mysql_data:
+  uav_uploads:

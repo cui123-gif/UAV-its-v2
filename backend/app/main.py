@@ -1,0 +1,54 @@
+"""FastAPI 应用入口。"""
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import JSONResponse
+from fastapi.staticfiles import StaticFiles
+
+from app.api import (
+    assessments, auth, base, dashboard, detections, images, meta, orders,
+    report, reviews, system, tasks, users,
+)
+from app.core.config import get_settings
+from app.db import Base, SessionLocal, engine
+from app.seed import seed
+
+settings = get_settings()
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    # 开发期建表；生产环境建议改由 Alembic 迁移管理
+    Base.metadata.create_all(bind=engine)
+    db = SessionLocal()
+    try:
+        seed(db)
+    finally:
+        db.close()
+    yield
+
+
+app = FastAPI(title="UAV-ITS 无人机巡检交通设施巡检系统",
+              version="2.0.0", lifespan=lifespan)
+
+
+@app.exception_handler(HTTPException)
+async def http_exc_handler(_request: Request, exc: HTTPException):
+    return JSONResponse(
+        status_code=exc.status_code,
+        content={"detail": exc.detail, "code": exc.status_code, "ok": False},
+    )
+
+
+@app.get("/api/health", tags=["系统"])
+def health():
+    return {"ok": True, "service": "uav-its-backend", "version": "2.0.0", "env": settings.app_env}
+
+
+for r in (auth.router, users.router, meta.router, dashboard.router,
+          base.router, tasks.router, images.router, detections.router,
+          reviews.router, assessments.router, orders.router,
+          system.router, report.router):
+    app.include_router(r, prefix="/api")
+
+app.mount("/uploads", StaticFiles(directory=str(settings.upload_path)), name="uploads")

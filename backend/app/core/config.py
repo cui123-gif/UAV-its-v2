@@ -1,0 +1,45 @@
+"""全局配置（pydantic-settings，读 .env）。"""
+from functools import lru_cache
+from pathlib import Path
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+BASE_DIR = Path(__file__).resolve().parents[2]  # backend/
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_file=str(BASE_DIR / ".env"), env_file_encoding="utf-8", extra="ignore"
+    )
+
+    app_env: str = "dev"
+    host: str = "127.0.0.1"
+    port: int = 9000
+
+    database_url: str = (
+        "mysql+pymysql://uav_its:uavits_dev_2026@127.0.0.1:3306/uav_its?charset=utf8mb4"
+    )
+
+    jwt_secret: str = "dev-only-change-me"
+    jwt_access_expire_min: int = 120
+    jwt_refresh_expire_days: int = 7
+
+    ai_service_url: str = "http://127.0.0.1:8000"
+
+    upload_dir: str = "uploads"
+    image_max_mb: int = 50
+
+    @property
+    def upload_path(self) -> Path:
+        p = BASE_DIR / self.upload_dir
+        p.mkdir(parents=True, exist_ok=True)
+        return p
+
+    @property
+    def knowledge_path(self) -> Path:
+        return BASE_DIR / "knowledge"
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()

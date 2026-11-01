@@ -1,0 +1,113 @@
+"""登录 / 刷新 / 登出 / 当前用户 / 改密。"""
+from datetime import datetime, timedelta, timezone
+
+from fastapi import APIRouter, Depends, HTTPException, Request
+from sqlalchemy.orm import Session
+
+from app.core.config import get_settings
+from app.core.deps import clear_login_failure, get_current_user, is_locked, register_login_failure
+from app.core.security import (
+    create_access_token, hash_password, new_refresh_token, sha256_hex, verify_password,
+)
+from app.db import get_db
+from app.models import RefreshToken, User
+from app.schemas.auth import LoginIn, PasswordIn, RefreshIn, TokenOut
+from app.services.audit import write_audit
+
+settings = get_settings()
+router = APIRouter(prefix="/auth", tags=["认证"])
+
+
+def _issue_tokens(db: Session, user: User, ip: str | None) -> tuple[str, str]:
+    access = create_access_token(user.id, user.role)
+    raw_refresh = new_refresh_token()
+    db.add(RefreshToken(
+        user_id=user.id,
+        token_hash=sha256_hex(raw_refresh),
+        expires_at=datetime.now(timezone.utc) + timedelta(days=settings.jwt_refresh_expire_days),
+        ip=ip,
+    ))
+    return access, raw_refresh
+
+
+@router.post("/login", response_model=TokenOut)
+def login(body: LoginIn, request: Request, db: Session = Depends(get_db)):
+    if is_locked(body.username):
+        raise HTTPException(429, "登录失败次数过多，请 10 分钟后重试")
+    user = db.query(User).filter(User.username == body.username).first()
+    if not user or not verify_password(body.password, user.password_hash):
+        locked = register_login_failure(body.username)
+        write_audit(db, user, "login", body.username,
+                    {"reason": "密码错误"}, request, result="failure")
+        if locked:
+            raise HTTPException(429, "登录失败次数过多，账号已锁定 10 分钟")
+        raise HTTPException(401, "用户名或密码错误")
+    if user.status != "active":
+        write_audit(db, user, "login", user.username, {"reason": "账号已停用"},
+                    request, result="failure")
+        raise HTTPException(403, "账号已停用，请联系管理员")
+
+    clear_login_failure(body.username)
+    user.last_login_at = datetime.now()
+    access, refresh = _issue_tokens(db, user, request.client.host if request.client else None)
+    db.commit()
+    write_audit(db, user, "login", user.username, None, request)
+    return TokenOut(
+        access_token=access, refresh_token=refresh,
+        expires_in=settings.jwt_access_expire_min * 60,
+    )
+
+
+@router.post("/refresh", response_model=TokenOut)
+def refresh(body: RefreshIn, request: Request, db: Session = Depends(get_db)):
+    rec = db.query(RefreshToken).filter(
+        RefreshToken.token_hash == sha256_hex(body.refresh_token)
+    ).first()
+    if not rec or rec.revoked:
+        raise HTTPException(401, "刷新令牌无效，请重新登录")
+    if rec.expires_at.replace(tzinfo=timezone.utc) < datetime.now(timezone.utc):
+        raise HTTPException(401, "刷新令牌已过期，请重新登录")
+    user = db.get(User, rec.user_id)
+    if not user or user.status != "active":
+        raise HTTPException(401, "用户不存在或已停用")
+    rec.revoked = True  # 旋转刷新：旧令牌作废
+    access, new_refresh = _issue_tokens(db, user, request.client.host if request.client else None)
+    db.commit()
+    return TokenOut(
+        access_token=access, refresh_token=new_refresh,
+        expires_in=settings.jwt_access_expire_min * 60,
+    )
+
+
+@router.post("/logout")
+def logout(body: RefreshIn, user: User = Depends(get_current_user),
+           db: Session = Depends(get_db)):
+    rec = db.query(RefreshToken).filter(
+        RefreshToken.token_hash == sha256_hex(body.refresh_token),
+        RefreshToken.user_id == user.id,
+    ).first()
+    if rec:
+        rec.revoked = True
+        db.commit()
+    write_audit(db, user, "logout", user.username)
+    return {"ok": True}
+
+
+@router.get("/me")
+def me(user: User = Depends(get_current_user)):
+    return user.to_dict()
+
+
+@router.put("/password")
+def change_password(body: PasswordIn, user: User = Depends(get_current_user),
+                    db: Session = Depends(get_db)):
+    if not verify_password(body.old_password, user.password_hash):
+        raise HTTPException(400, "原密码不正确")
+    user.password_hash = hash_password(body.new_password)
+    user.must_change_password = False
+    db.query(RefreshToken).filter(
+        RefreshToken.user_id == user.id, RefreshToken.revoked.is_(False)
+    ).update({"revoked": True})
+    db.commit()
+    write_audit(db, user, "password:change", user.username)
+    return {"ok": True}

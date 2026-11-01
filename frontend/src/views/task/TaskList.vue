@@ -1,0 +1,146 @@
+<template>
+  <div class="page-card">
+    <div class="toolbar">
+      <el-select v-model="status" clearable placeholder="状态筛选" style="width:140px" @change="load">
+        <el-option v-for="s in STATUS" :key="s.value" :label="s.label" :value="s.value" />
+      </el-select>
+      <el-button v-if="auth.can('task:write')" type="primary" :icon="Plus" @click="openForm()">新建任务</el-button>
+      <el-button :icon="Refresh" @click="load">刷新</el-button>
+    </div>
+
+    <el-table :data="rows" v-loading="loading" size="small" border>
+      <el-table-column prop="code" label="任务编号" width="140" />
+      <el-table-column prop="name" label="任务名称" />
+      <el-table-column prop="status" label="状态" width="100">
+        <template #default="{ row }">
+          <el-tag :type="STATUS.find((s) => s.value === row.status)?.type">
+            {{ STATUS.find((s) => s.value === row.status)?.label || row.status }}
+          </el-tag>
+        </template>
+      </el-table-column>
+      <el-table-column prop="progress_percent" label="进度" width="110">
+        <template #default="{ row }"><el-progress :percentage="row.progress_percent || 0" /></template>
+      </el-table-column>
+      <el-table-column prop="image_count" label="影像数" width="80" />
+      <el-table-column prop="planned_date" label="计划日期" width="110" />
+      <el-table-column label="操作" width="260" fixed="right">
+        <template #default="{ row }">
+          <el-button link @click="$router.push(`/tasks/${row.id}`)">详情</el-button>
+          <template v-if="auth.can('task:write')">
+            <el-button v-for="a in actionsOf(row.status)" :key="a" link type="primary"
+                       @click="onAction(row, a)">{{ ACTION_LABEL[a] }}</el-button>
+          </template>
+        </template>
+      </el-table-column>
+      <template #empty><div class="muted" style="padding:16px 0">暂无巡检任务，点击"新建任务"创建</div></template>
+    </el-table>
+
+    <el-dialog v-model="visible" title="新建巡检任务" width="520px">
+      <el-form :model="form" label-width="100px">
+        <el-form-item label="任务名称" required><el-input v-model="form.name" /></el-form-item>
+        <el-form-item label="巡检路段">
+          <el-select v-model="form.road_id" clearable style="width:100%">
+            <el-option v-for="r in roads" :key="r.id" :label="r.name" :value="r.id" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="航线">
+          <el-select v-model="form.route_id" clearable style="width:100%">
+            <el-option v-for="r in routes" :key="r.id" :label="r.name" :value="r.id" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="无人机">
+          <el-select v-model="form.device_id" clearable style="width:100%">
+            <el-option v-for="d in devices" :key="d.id" :label="d.name" :value="d.id" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="计划日期"><el-date-picker v-model="form.planned_date" value-format="YYYY-MM-DD" /></el-form-item>
+        <el-form-item label="说明"><el-input v-model="form.description" type="textarea" /></el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="visible = false">取消</el-button>
+        <el-button type="primary" @click="submit">提交</el-button>
+      </template>
+    </el-dialog>
+  </div>
+</template>
+
+<script setup>
+import { onMounted, reactive, ref } from 'vue'
+import { ElMessage, ElMessageBox, ElInput } from 'element-plus'
+import { Plus, Refresh } from '@element-plus/icons-vue'
+import { devicesApi, roadsApi, routesApi, tasksApi } from '@/api/business'
+import { useAuthStore } from '@/stores/auth'
+
+const auth = useAuthStore()
+const STATUS = [
+  { value: 'pending', label: '待执行', type: 'info' },
+  { value: 'running', label: '执行中', type: 'primary' },
+  { value: 'paused', label: '暂停(断点)', type: 'warning' },
+  { value: 'completed', label: '已完成', type: 'success' },
+  { value: 'aborted', label: '异常终止', type: 'danger' },
+  { value: 'cancelled', label: '已取消', type: 'info' },
+]
+const ACTION_LABEL = { start: '开始', pause: '暂停', resume: '续飞', complete: '完成', abort: '终止', cancel: '取消' }
+const ALLOWED = {
+  pending: ['start', 'cancel'], running: ['pause', 'complete', 'abort'],
+  paused: ['resume', 'cancel'], completed: [], aborted: [], cancelled: [],
+}
+const rows = ref([])
+const loading = ref(false)
+const status = ref('')
+const visible = ref(false)
+const roads = ref([]); const routes = ref([]); const devices = ref([])
+const form = reactive({ name: '', road_id: null, route_id: null, device_id: null, planned_date: '', description: '' })
+
+const actionsOf = (s) => ALLOWED[s] || []
+
+async function load() {
+  loading.value = true
+  try { rows.value = await tasksApi.list(status.value ? { status: status.value } : undefined) }
+  finally { loading.value = false }
+}
+
+function openForm() {
+  Object.assign(form, { name: '', road_id: null, route_id: null, device_id: null, planned_date: '', description: '' })
+  visible.value = true
+}
+
+async function submit() {
+  if (!form.name) return ElMessage.warning('请填写任务名称')
+  await tasksApi.create(form)
+  ElMessage.success('任务已创建')
+  visible.value = false
+  load()
+}
+
+async function onAction(row, action) {
+  let reason, checkpoint_waypoint, progress_percent
+  if (action === 'abort' || action === 'cancel') {
+    const { value } = await ElMessageBox.prompt(
+      action === 'abort' ? '请填写异常终止原因' : '请填写取消原因', '二次确认',
+      { inputPattern: /\S+/, inputErrorMessage: '原因不能为空' }).catch(() => ({ value: null }))
+    if (!value) return
+    reason = value
+  }
+  if (action === 'pause') {
+    const { value } = await ElMessageBox.prompt('记录断点航点序号（用于断点续飞）', '暂停',
+      { inputValue: String(row.progress_percent || 0), inputPattern: /^\d+$/, inputErrorMessage: '请输入数字' }
+    ).catch(() => ({ value: null }))
+    if (value === null) return
+    checkpoint_waypoint = Number(value)
+    progress_percent = row.progress_percent
+  }
+  try {
+    await tasksApi.transition(row.id, { action, reason, checkpoint_waypoint, progress_percent })
+    ElMessage.success(`已执行：${ACTION_LABEL[action]}`)
+    load()
+  } catch { /* 统一提示 */ }
+}
+
+onMounted(async () => {
+  load()
+  roads.value = await roadsApi.list()
+  routes.value = await routesApi.list()
+  devices.value = await devicesApi.list()
+})
+</script>

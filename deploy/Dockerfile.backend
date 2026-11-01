@@ -1,0 +1,24 @@
+# 构建上下文必须是仓库根目录：
+#   docker build -f deploy/Dockerfile.backend -t uav-its-backend .
+FROM python:3.11-slim
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PIP_INDEX_URL=https://pypi.tuna.tsinghua.edu.cn/simple
+
+WORKDIR /app
+
+COPY backend/requirements.txt ./requirements.txt
+RUN pip install --no-cache-dir -r requirements.txt
+
+COPY backend/app ./app
+COPY backend/knowledge ./knowledge
+COPY backend/scripts ./scripts
+
+RUN mkdir -p /app/uploads
+
+VOLUME ["/app/uploads"]
+
+EXPOSE 9000
+
+CMD ["python", "-m", "uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "9000"]

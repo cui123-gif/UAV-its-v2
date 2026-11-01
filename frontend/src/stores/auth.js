@@ -1,0 +1,48 @@
+import { defineStore } from 'pinia'
+import { authApi, metaApi, tokenStore } from '@/api'
+
+export const useAuthStore = defineStore('auth', {
+  state: () => ({
+    user: JSON.parse(localStorage.getItem('uav_user') || 'null'),
+    perms: [],
+    dict: { categories: [], levels: [], roles: [] },
+  }),
+  getters: {
+    isLogin: (s) => !!s.user,
+    role: (s) => s.user?.role || '',
+    roleName: (s) => s.user?.role_name || '',
+    can: (s) => (perm) => s.perms.includes(perm),
+  },
+  actions: {
+    async login(username, password) {
+      const data = await authApi.login({ username, password })
+      tokenStore.set(data.access_token)
+      tokenStore.setRefresh(data.refresh_token)
+      await this.loadMe()
+      return this.user
+    },
+    async loadMe() {
+      const me = await authApi.me()
+      const perms = await metaApi.myPerms()
+      this.user = { ...me, role_name: perms.role_name }
+      this.perms = perms.perms
+      localStorage.setItem('uav_user', JSON.stringify(this.user))
+      return this.user
+    },
+    async loadDict() {
+      const [categories, levels, roles] = await Promise.all([
+        metaApi.categories(),
+        metaApi.levels(),
+        metaApi.roles(),
+      ])
+      this.dict = { categories, levels, roles }
+    },
+    logout() {
+      const refresh = tokenStore.getRefresh()
+      if (refresh) authApi.logout({ refresh_token: refresh }).catch(() => {})
+      tokenStore.clear()
+      this.user = null
+      this.perms = []
+    },
+  },
+})

@@ -1,0 +1,87 @@
+"""影像存储抽象层：起步用本地磁盘，后续换 MinIO 只需替换本模块实现。
+
+约定：库内只保存相对路径（相对 uploads 目录），绝对磁盘位置由 upload_path 拼出。
+"""
+import hashlib
+import uuid
+from datetime import datetime
+from pathlib import Path
+
+from fastapi import HTTPException, UploadFile
+from sqlalchemy.orm import Session
+
+from app.core.config import get_settings
+from app.core.constants import IMAGE_FORMATS
+from app.models import Image
+
+settings = get_settings()
+
+# 允许的后缀 -> 归一化格式名
+EXT_TO_FORMAT = {ext: fmt for fmt, exts in IMAGE_FORMATS.items() for ext in exts}
+
+
+def _validate(file: UploadFile, data: bytes) -> str:
+    suffix = Path(file.filename or "").suffix.lower()
+    fmt = EXT_TO_FORMAT.get(suffix)
+    if not fmt:
+        raise HTTPException(400, f"不支持的文件格式 {suffix}，仅允许 JPEG/TIFF/MP4")
+    max_bytes = settings.image_max_mb * 1024 * 1024
+    if len(data) > max_bytes:
+        raise HTTPException(413, f"单文件大小超过 {settings.image_max_mb}MB 上限")
+    if not data:
+        raise HTTPException(400, "文件内容为空")
+    return fmt
+
+
+def save_upload(
+    db: Session,
+    file: UploadFile,
+    task_id: int | None = None,
+    task_code: str = "unsorted",
+    uploader_id: int | None = None,
+    gps_lat: float | None = None,
+    gps_lng: float | None = None,
+    gps_alt: float | None = None,
+    shoot_time: str | None = None,
+    waypoint_index: int | None = None,
+) -> Image:
+    data = file.file.read()
+    fmt = _validate(file, data)
+
+    checksum = hashlib.sha256(data).hexdigest()
+    exist = db.query(Image).filter(Image.checksum == checksum).first()
+    if exist:
+        raise HTTPException(409, f"该文件已存在（重复影像，ID={exist.id}）")
+
+    now = datetime.now()
+    rel_dir = f"{now:%Y%m}/{task_code}"
+    abs_dir = settings.upload_path / rel_dir
+    abs_dir.mkdir(parents=True, exist_ok=True)
+    suffix = Path(file.filename or "").suffix.lower() or f".{fmt.lower()}"
+    rel_path = f"{rel_dir}/{uuid.uuid4().hex}{suffix}"
+    (settings.upload_path / rel_path).write_bytes(data)
+
+    img = Image(
+        task_id=task_id,
+        filename=file.filename or rel_path.split("/")[-1],
+        storage_path=rel_path,
+        format=fmt,
+        size_bytes=len(data),
+        gps_lat=gps_lat, gps_lng=gps_lng, gps_alt=gps_alt,
+        shoot_time=datetime.fromisoformat(shoot_time) if shoot_time else None,
+        waypoint_index=waypoint_index,
+        checksum=checksum,
+        detect_status="undetected",
+        uploader_id=uploader_id,
+    )
+    db.add(img)
+    db.flush()
+    return img
+
+
+def delete_upload(db: Session, image: Image) -> None:
+    abs_path = settings.upload_path / image.storage_path
+    if abs_path.exists():
+        abs_path.unlink()
+    db.delete(image)
+    db.commit()

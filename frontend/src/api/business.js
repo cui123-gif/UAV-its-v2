@@ -1,0 +1,77 @@
+import request from './request'
+
+const crud = (base) => ({
+  list: (params) => request.get(base, { params }),
+  create: (data) => request.post(base, data),
+  update: (id, data) => request.put(`${base}/${id}`, data),
+  remove: (id) => request.delete(`${base}/${id}`),
+})
+
+export const roadsApi = crud('/roads')
+export const devicesApi = crud('/devices')
+export const routesApi = crud('/routes')
+
+export const tasksApi = {
+  ...crud('/tasks'),
+  get: (id) => request.get(`/tasks/${id}`),
+  transition: (id, data) => request.post(`/tasks/${id}/transition`, data),
+}
+
+export const imagesApi = {
+  list: (params) => request.get('/images', { params }),
+  upload: (formData, taskId) => request.post(
+    taskId ? `/images?task_id=${taskId}` : '/images', formData,
+    { headers: { 'Content-Type': 'multipart/form-data' } }),
+  remove: (id) => request.delete(`/images/${id}`),
+}
+
+export const detectionsApi = {
+  list: (params) => request.get('/detections', { params }),
+  get: (id) => request.get(`/detections/${id}`),
+  detectImage: (imageId) => request.post(`/detections/detect/image/${imageId}`),
+  detectTask: (taskId) => request.post(`/detections/detect/task/${taskId}`),
+}
+
+export const reviewsApi = {
+  queue: (params) => request.get('/reviews/queue', { params }),
+  list: (params) => request.get('/reviews', { params }),
+  submit: (data) => request.post('/reviews', data),
+}
+
+export const assessmentsApi = {
+  list: (params) => request.get('/assessments', { params }),
+  get: (id) => request.get(`/assessments/${id}`),
+  generate: (detectionId) => request.post(`/assessments/generate/${detectionId}`),
+  adjust: (id, data) => request.put(`/assessments/${id}`, data),
+}
+
+export const ordersApi = {
+  list: (params) => request.get('/orders', { params }),
+  get: (id) => request.get(`/orders/${id}`),
+  create: (data) => request.post('/orders', data),
+  action: (id, data) => request.post(`/orders/${id}/action`, data),
+  remove: (id) => request.delete(`/orders/${id}`),
+}
+
+export const systemApi = {
+  models: () => request.get('/models'),
+  modelHealth: () => request.get('/models/health'),
+  createModel: (data) => request.post('/models', data),
+  activateModel: (id) => request.post(`/models/${id}/activate`),
+  params: () => request.get('/params'),
+  setParam: (key, value) => request.put(`/params/${key}`, { param_value: value }),
+  logs: (params) => request.get('/logs', { params }),
+}
+
+export const reportApi = {
+  summary: (params) => request.get('/report/summary', { params }),
+  exportUrl: (params) => {
+    const q = new URLSearchParams(params).toString()
+    return `/api/report/export${q ? '?' + q : ''}`
+  },
+}
+
+export const dashboardApi = {
+  stats: () => request.get('/dashboard/stats'),
+  todos: () => request.get('/dashboard/todos'),
+}
