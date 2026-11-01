@@ -55,6 +55,9 @@ def get_current_user(request: Request, db: Session = Depends(get_db)) -> User:
     user = db.get(User, int(payload["sub"]))
     if not user or user.status != "active":
         raise HTTPException(401, "用户不存在或已停用")
+    recovery_paths = {"/api/auth/me", "/api/auth/password", "/api/auth/logout"}
+    if bool(user.must_change_password) and request.url.path not in recovery_paths:
+        raise HTTPException(403, "请先修改初始密码")
     return user
 
 

@@ -10,7 +10,7 @@
         <p>融合无人机影像、AI 智能识别、人工复核、风险评估与养护闭环的交通设施巡检平台</p>
         <div class="hero-features"><span>01 航线规划</span><span>02 智能检测</span><span>03 风险研判</span><span>04 闭环处置</span></div>
       </div>
-      <div class="flight-readout"><span>ALT <b>86 M</b></span><span>SPD <b>12.4 M/S</b></span><span>GPS <b>RTK FIX</b></span><span>LINK <b>98%</b></span></div>
+      <div class="flight-readout"><strong>场景演示 · 非实时飞控数据</strong><span>ALT <b>86 M</b></span><span>SPD <b>12.4 M/S</b></span><span>GPS <b>RTK FIX</b></span><span>LINK <b>98%</b></span></div>
     </section>
     <section class="login-console"><div class="login-console__inner">
       <header><span>SECURE ACCESS</span><h2>欢迎进入巡检平台</h2><p>请选择演示角色一键进入，或使用正式账号登录</p></header>

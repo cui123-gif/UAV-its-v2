@@ -35,6 +35,8 @@ def _issue_tokens(db: Session, user: User, ip: str | None) -> tuple[str, str]:
 def login(body: LoginIn, request: Request, db: Session = Depends(get_db)):
     if is_locked(body.username):
         raise HTTPException(429, "登录失败次数过多，请 10 分钟后重试")
+    if body.username in {item["username"] for item in DEMO_ACCOUNTS.values()}:
+        raise HTTPException(401, "演示账号仅支持角色快捷入口")
     user = db.query(User).filter(User.username == body.username).first()
     if not user or not verify_password(body.password, user.password_hash):
         locked = register_login_failure(body.username)

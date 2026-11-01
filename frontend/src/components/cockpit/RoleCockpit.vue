@@ -19,10 +19,11 @@
     </div>
 
     <div class="cockpit-metrics">
+      <button v-if="statsError" class="cockpit-error cockpit-error--wide" @click="load">统计数据加载失败，点击重试</button>
       <MetricCard v-for="(item, index) in stats.cards.slice(0, 6)" :key="item.label"
                   :label="item.label" :value="item.value" :hint="item.hint"
                   :tone="item.type" :icon="metricIcons[index % metricIcons.length]" />
-      <div v-if="!loading && !stats.cards.length" class="cockpit-empty cockpit-empty--wide">暂无业务统计，录入真实任务后将在这里显示</div>
+      <div v-if="!loading && !statsError && !stats.cards.length" class="cockpit-empty cockpit-empty--wide">暂无业务统计，录入真实任务后将在这里显示</div>
     </div>
 
     <div class="cockpit-grid">
@@ -53,21 +54,23 @@
 
       <div class="cockpit-column cockpit-column--right">
         <TechPanel title="我的实时待办">
+          <button v-if="todosError" class="cockpit-error" @click="load">待办加载失败，点击重试</button>
           <div v-if="todos.length" class="todo-stream">
             <button v-for="item in todos.slice(0, 6)" :key="item.type + item.title" @click="$router.push(item.link || '/home')">
               <i :class="item.type?.includes('urgent') || item.type?.includes('overdue') ? 'danger' : ''" />
               <span><b>{{ item.title }}</b><small>{{ item.hint || '点击进入业务页面' }}</small></span><strong>{{ item.count || 1 }}</strong>
             </button>
           </div>
-          <div v-else class="cockpit-empty">当前没有待办事项</div>
+          <div v-else-if="!todosError" class="cockpit-empty">当前没有待办事项</div>
         </TechPanel>
         <TechPanel title="风险等级分布">
-          <div class="risk-rings">
+          <button v-if="statsError" class="cockpit-error" @click="load">风险数据暂不可用</button>
+          <div v-else class="risk-rings">
             <div v-for="(item, index) in riskItems" :key="item.label" :class="`risk-${index + 1}`">
               <b>{{ item.value }}</b><span>{{ item.label }}</span>
             </div>
           </div>
-          <p class="data-note">数据源：当前数据库真实记录 · {{ generatedText }}</p>
+          <p v-if="!statsError" class="data-note">数据源：当前数据库真实记录 · {{ generatedText }}</p>
         </TechPanel>
       </div>
     </div>
@@ -89,6 +92,7 @@ const props = defineProps({ role: { type: String, required: true } })
 const config = computed(() => ROLE_COCKPIT[props.role] || ROLE_COCKPIT.viewer)
 const stats = reactive({ cards: [], tables: [], trends: [], distributions: [], role_desc: '', generated_at: '' })
 const todos = ref([]); const loading = ref(true); const health = ref('checking')
+const statsError = ref(false); const todosError = ref(false)
 const playing = ref(true); const showDetections = ref(true); const selected = ref(null)
 const now = useLiveClock(); let poller
 const metricIcons = [DataLine, Film, Picture, Warning, Tickets]
@@ -114,6 +118,8 @@ async function load() {
   const [statResult, todoResult, healthResult] = await Promise.allSettled([
     request.get('/dashboard/stats'), request.get('/dashboard/todos'), request.get('/health'),
   ])
+  statsError.value = statResult.status === 'rejected'
+  todosError.value = todoResult.status === 'rejected'
   if (statResult.status === 'fulfilled') Object.assign(stats, { trends: [], distributions: [], ...statResult.value })
   if (todoResult.status === 'fulfilled') todos.value = todoResult.value.items || []
   health.value = healthResult.status === 'fulfilled' && healthResult.value.ok ? 'online' : 'offline'

@@ -172,11 +172,11 @@ def stats(db: Session = Depends(get_db), user=Depends(get_current_user)):
     elif role == "reviewer":
         pend = db.query(func.count(Detection.id)).filter(
             Detection.review_status == "pending").scalar() or 0
-        today = db.query(func.count(Detection.id)).filter(
+        reviewed_count = db.query(func.count(Detection.id)).filter(
             Detection.review_status.in_(["confirmed", "modified", "rejected", "false_positive"])
         ).scalar() or 0
         card("待复核", pend, "点击右侧进入复核工作台", "warn" if pend else "ok")
-        card("已复核", today, "累计处理")
+        card("已复核", reviewed_count, "累计处理")
         card("Ⅲ/Ⅳ 级待复核", db.query(func.count(Detection.id)).filter(
             Detection.review_status == "pending", Detection.level >= 3).scalar() or 0,
              "高危害优先", "danger")
