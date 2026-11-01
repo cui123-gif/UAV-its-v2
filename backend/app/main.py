@@ -42,7 +42,13 @@ async def http_exc_handler(_request: Request, exc: HTTPException):
 
 @app.get("/api/health", tags=["系统"])
 def health():
-    return {"ok": True, "service": "uav-its-backend", "version": "2.0.0", "env": settings.app_env}
+    return {
+        "ok": True,
+        "service": "uav-its-backend",
+        "version": "2.0.0",
+        "env": settings.app_env,
+        "capabilities": {"demo_login": settings.demo_login_available},
+    }
 
 
 for r in (auth.router, users.router, meta.router, dashboard.router,

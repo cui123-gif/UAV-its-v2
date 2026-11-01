@@ -56,6 +56,7 @@ services:
       JWT_SECRET: ${JWT_SECRET:-please-change-this-to-a-long-random-string}
       JWT_ACCESS_EXPIRE_MIN: 120
       JWT_REFRESH_EXPIRE_DAYS: 7
+      DEMO_LOGIN_ENABLED: "false"
       TZ: Asia/Shanghai
     ports:
       - "9000:9000"

@@ -5,13 +5,14 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
+from app.core.demo_accounts import DEMO_ACCOUNTS
 from app.core.deps import clear_login_failure, get_current_user, is_locked, register_login_failure
 from app.core.security import (
     create_access_token, hash_password, new_refresh_token, sha256_hex, verify_password,
 )
 from app.db import get_db
 from app.models import RefreshToken, User
-from app.schemas.auth import LoginIn, PasswordIn, RefreshIn, TokenOut
+from app.schemas.auth import DemoLoginIn, LoginIn, PasswordIn, RefreshIn, TokenOut
 from app.services.audit import write_audit
 
 settings = get_settings()
@@ -54,6 +55,28 @@ def login(body: LoginIn, request: Request, db: Session = Depends(get_db)):
     write_audit(db, user, "login", user.username, None, request)
     return TokenOut(
         access_token=access, refresh_token=refresh,
+        expires_in=settings.jwt_access_expire_min * 60,
+    )
+
+
+@router.post("/demo-login", response_model=TokenOut)
+def demo_login(body: DemoLoginIn, request: Request, db: Session = Depends(get_db)):
+    """Issue a real session for one fixed demo identity in an explicitly enabled safe environment."""
+    if not settings.demo_login_available:
+        raise HTTPException(404, "演示登录不可用")
+    account = DEMO_ACCOUNTS[body.role]
+    user = db.query(User).filter(User.username == account["username"]).first()
+    if (not user or user.status != "active" or user.role != body.role
+            or bool(user.must_change_password)):
+        raise HTTPException(404, "演示登录不可用")
+
+    user.last_login_at = datetime.now()
+    access, refresh_token = _issue_tokens(db, user, request.client.host if request.client else None)
+    db.commit()
+    write_audit(db, user, "demo_login", user.username, {"role": body.role}, request)
+    return TokenOut(
+        access_token=access,
+        refresh_token=refresh_token,
         expires_in=settings.jwt_access_expire_min * 60,
     )
 

@@ -1,12 +1,15 @@
-"""首次启动初始化：全系统唯一 seed —— 创建唯一管理员账号 + 默认系统参数。
+"""首次启动初始化：正式管理员、系统参数，以及显式启用时的隔离演示账号。
 
 除本文件外，系统不得注入任何业务数据（路段/任务/影像/检测结果一律由用户在界面录入）。
 """
+import secrets
+
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.security import hash_password
 from app.core.config import get_settings
+from app.core.demo_accounts import DEMO_ACCOUNTS
 from app.models import ModelVersion, SysParam, User
 from app.services.audit import write_audit
 
@@ -45,3 +48,19 @@ def seed(db: Session) -> None:
         if db.get(SysParam, key) is None:
             db.add(SysParam(param_key=key, param_value=value, description=desc))
     db.commit()
+
+    # 3) 演示账号只在显式开启的本机/内网环境创建。密码不可预测且不对外暴露。
+    if settings.demo_login_available:
+        for role, account in DEMO_ACCOUNTS.items():
+            user = db.scalar(select(User).where(User.username == account["username"]))
+            if user is None:
+                user = User(
+                    username=account["username"],
+                    password_hash=hash_password(secrets.token_urlsafe(32)),
+                )
+                db.add(user)
+            user.real_name = account["real_name"]
+            user.role = role
+            user.status = "active"
+            user.must_change_password = False
+        db.commit()

@@ -1,9 +1,15 @@
+from typing import Literal
+
 from pydantic import BaseModel, Field, field_validator
 
 
 class LoginIn(BaseModel):
     username: str = Field(min_length=1, max_length=50)
     password: str = Field(min_length=1, max_length=128)
+
+
+class DemoLoginIn(BaseModel):
+    role: Literal["admin", "operator", "reviewer", "decision", "viewer"]
 
 
 class TokenOut(BaseModel):
