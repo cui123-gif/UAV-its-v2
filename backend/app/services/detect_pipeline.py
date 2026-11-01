@@ -65,6 +65,7 @@ def detect_batch(db: Session, task: Task, conf: float = 0.35, iou: float = 0.45)
         Image.task_id == task.id, Image.detect_status.in_(["undetected", "failed"])
     ).all()
     images = [img for img in images if img.format in ("JPEG", "TIFF")]
+    total = len(images)
     if not images:
         return {"total": 0, "success": 0, "failed": 0, "detections": 0, "errors": []}
 

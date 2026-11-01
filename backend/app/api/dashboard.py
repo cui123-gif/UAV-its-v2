@@ -2,7 +2,7 @@
 
 数据完全来自真实库，无数据时返回空列表（前端渲染空态），任何角色都不会看到假数据。
 """
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 
 from fastapi import APIRouter, Depends
 from sqlalchemy import desc, func
@@ -21,12 +21,24 @@ from app.services import ai_client
 settings = get_settings()
 router = APIRouter(prefix="/dashboard", tags=["工作台"])
 
-TODAY = datetime.now().date()
+def build_daily_series(rows: list[tuple], end: date, days: int = 7) -> dict:
+    """Create a continuous date axis from real aggregate rows; missing dates are true zeros."""
+    counts = {}
+    for raw_day, count in rows:
+        day = raw_day if isinstance(raw_day, date) else date.fromisoformat(str(raw_day))
+        counts[day] = int(count)
+    dates = [end - timedelta(days=offset) for offset in range(days - 1, -1, -1)]
+    return {
+        "key": "inspection_tasks", "name": "巡检任务趋势",
+        "labels": [day.strftime("%m-%d") for day in dates],
+        "values": [counts.get(day, 0) for day in dates], "unit": "项",
+    }
 
 
 @router.get("/todos")
 def todos(db: Session = Depends(get_db), user=Depends(get_current_user)):
     items: list[dict] = []
+    today = datetime.now().date()
 
     if user.role == "operator":
         pending = db.query(func.count(Task.id)).filter(Task.status == "pending").scalar() or 0
@@ -62,7 +74,7 @@ def todos(db: Session = Depends(get_db), user=Depends(get_current_user)):
         pend = db.query(func.count(WorkOrder.id)).filter(
             WorkOrder.status == "pending").scalar() or 0
         overdue = db.query(func.count(WorkOrder.id)).filter(
-            WorkOrder.deadline < TODAY, WorkOrder.status.notin_(["closed", "done"])
+            WorkOrder.deadline < today, WorkOrder.status.notin_(["closed", "done"])
         ).scalar() or 0
         high = db.query(func.count(Detection.id)).filter(
             Detection.level >= 3, Detection.review_status.in_(["confirmed", "modified"])
@@ -108,6 +120,7 @@ def stats(db: Session = Depends(get_db), user=Depends(get_current_user)):
         cards.append({"label": label, "value": value, "hint": hint, "type": ctype})
 
     role = user.role
+    today = datetime.now().date()
 
     if role == "admin":
         total_users = db.query(func.count(User.id)).scalar() or 0
@@ -188,7 +201,7 @@ def stats(db: Session = Depends(get_db), user=Depends(get_current_user)):
         card("待审批工单", db.query(func.count(WorkOrder.id)).filter(
             WorkOrder.status == "pending").scalar() or 0)
         card("超期工单", db.query(func.count(WorkOrder.id)).filter(
-            WorkOrder.deadline < TODAY, WorkOrder.status.notin_(["closed", "done"])
+            WorkOrder.deadline < today, WorkOrder.status.notin_(["closed", "done"])
         ).scalar() or 0, "需立即跟进", "danger")
         rows = db.query(WorkOrder).order_by(desc(WorkOrder.id)).limit(10).all()
         tables.append({
@@ -223,10 +236,26 @@ def stats(db: Session = Depends(get_db), user=Depends(get_current_user)):
             "link": "/report",
         })
 
+    start = today - timedelta(days=6)
+    daily_rows = db.query(func.date(Task.created_at), func.count(Task.id)).filter(
+        Task.created_at >= datetime.combine(start, datetime.min.time())
+    ).group_by(func.date(Task.created_at)).all()
+    risk_rows = db.query(Assessment.level, func.count(Assessment.id)).filter(
+        Assessment.level.isnot(None)
+    ).group_by(Assessment.level).all()
+    risk_counts = {int(level): int(count) for level, count in risk_rows if level is not None}
+
     return {
         "role": role,
         "role_name": ROLE_INFO.get(role, {}).get("name", role),
         "role_desc": ROLE_INFO.get(role, {}).get("desc", ""),
         "cards": cards,
         "tables": tables,
+        "trends": [build_daily_series(daily_rows, today)],
+        "distributions": [{
+            "key": "risk_levels", "name": "最终评估等级",
+            "items": [{"label": f"{LEVELS[level]['code']}级", "value": risk_counts.get(level, 0)}
+                      for level in (1, 2, 3, 4)],
+        }],
+        "generated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
     }

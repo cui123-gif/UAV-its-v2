@@ -29,12 +29,12 @@ class ModelIn(BaseModel):
 
 
 @models.get("")
-def list_models(db: Session = Depends(get_db), _u=Depends(get_current_user)):
+def list_models(db: Session = Depends(get_db), _u=Depends(require_perm("system:manage"))):
     return [m.to_dict() for m in db.query(ModelVersion).order_by(desc(ModelVersion.id)).all()]
 
 
 @models.get("/health")
-def model_health(_u=Depends(get_current_user)):
+def model_health(_u=Depends(require_perm("system:manage"))):
     """探测 ai-service：无权重时返回 model_loaded=false，不伪造。"""
     try:
         return ai_client.health()
@@ -67,7 +67,7 @@ def activate(pk: int, request: Request, db: Session = Depends(get_db),
 
 
 @params.get("")
-def list_params(db: Session = Depends(get_db), _u=Depends(get_current_user)):
+def list_params(db: Session = Depends(get_db), _u=Depends(require_perm("system:manage"))):
     return [p.to_dict() for p in db.query(SysParam).all()]
 
 
@@ -92,7 +92,7 @@ def set_param(key: str, body: ParamIn, request: Request, db: Session = Depends(g
 
 @logs.get("")
 def list_logs(action: str = "", result: str = "", limit: int = Query(200, le=1000),
-              db: Session = Depends(get_db), _u=Depends(get_current_user)):
+              db: Session = Depends(get_db), _u=Depends(require_perm("system:manage"))):
     q = db.query(AuditLog)
     if action:
         q = q.filter(AuditLog.action == action)

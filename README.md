@@ -167,24 +167,21 @@ npm install && npm run dev
 
 首次启动后端自动生成唯一账号 `admin / Admin@uav123`（首次登录强制改密）。
 
-如需 5 个角色的演示账号：
+如需启用 5 个角色的一键演示入口（仅限可信本机/内网）：
 
 ```bash
-cd backend
-.venv/Scripts/python.exe scripts/reset_demo.py --accounts            # 清空业务数据 + 建演示账号
-.venv/Scripts/python.exe scripts/reset_demo.py --accounts --purge-users  # 顺带删掉其他账号
-.venv/Scripts/python.exe scripts/reset_demo.py                        # 只清业务数据，保留账号
+在 `backend/.env` 设置 `APP_ENV=dev` 与 `DEMO_LOGIN_ENABLED=true`，重启后端即可幂等创建独立演示账号。登录页不会携带或暴露演示密码，点击角色卡后由后端签发真实 JWT。生产环境即使误设开关也不会开放快捷登录。
 ```
 
 | 角色 | 账号 | 密码 |
 | --- | --- | --- |
-| 系统管理员 | `admin` | `Admin@uav123` |
-| 巡检操作员 | `operator01` | `Passw0rd2026` |
-| 复核人员 | `reviewer01` | `Passw0rd2026` |
-| 管养决策人员 | `decision01` | `Passw0rd2026` |
-| 只读用户 | `viewer01` | `Passw0rd2026` |
+| 系统管理员 | `demo_admin01` | 登录页快捷入口 |
+| 巡检操作员 | `operator01` | 登录页快捷入口 |
+| 复核人员 | `reviewer01` | 登录页快捷入口 |
+| 管养决策人员 | `decision01` | 登录页快捷入口 |
+| 只读用户 | `viewer01` | 登录页快捷入口 |
 
-> 演示账号只是"账号"，不是业务数据；在「系统管理 → 用户管理」里可随时删除。
+> 正式管理员 `admin` 从不参与快捷登录。演示账号只是"账号"，不是业务数据；关闭开关后入口隐藏，已有账号也不会被自动删除。
 > 想彻底回到空库：`.venv/Scripts/python.exe scripts/reset_demo.py`（不带 `--accounts`）。
 
 ### 4.2 五种角色的职责差异（核心）

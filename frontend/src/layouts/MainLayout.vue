@@ -59,13 +59,16 @@
       <div class="content"><router-view /></div>
     </div>
 
-    <el-dialog v-model="pwdVisible" title="修改密码" width="380px">
+    <el-dialog v-model="pwdVisible" :title="mustChange ? '首次登录 · 必须修改密码' : '修改密码'" width="380px"
+               :show-close="!mustChange" :close-on-click-modal="!mustChange"
+               :close-on-press-escape="!mustChange" :before-close="beforePwdClose">
       <el-form :model="pwd" label-width="80px">
         <el-form-item label="原密码"><el-input v-model="pwd.old" type="password" show-password /></el-form-item>
         <el-form-item label="新密码"><el-input v-model="pwd.next" type="password" show-password /></el-form-item>
       </el-form>
       <template #footer>
-        <el-button @click="pwdVisible = false">取消</el-button>
+        <el-button v-if="!mustChange" @click="pwdVisible = false">取消</el-button>
+        <el-button v-else @click="onCommand('logout')">退出登录</el-button>
         <el-button type="primary" @click="submitPwd">确定</el-button>
       </template>
     </el-dialog>
@@ -98,6 +101,7 @@ const HOME_TITLE = {
 const menus = computed(() => menuOfRole(auth.role))
 const roleColor = computed(() => ROLE_COLOR[auth.role] || '#1a73e8')
 const roleTitle = computed(() => HOME_TITLE[auth.role] || '工作台')
+const mustChange = computed(() => auth.user?.must_change_password === true)
 const activePath = computed(() => route.path)
 const todoCount = ref(0)
 const pwdVisible = ref(false)
@@ -137,13 +141,19 @@ async function submitPwd() {
   if (pwd.value.next.length < 8) return ElMessage.warning('新密码至少 8 位且含字母数字')
   try {
     await authApi.changePassword({ old_password: pwd.value.old, new_password: pwd.value.next })
+    await auth.loadMe()
     ElMessage.success('密码已修改')
     pwdVisible.value = false
     pwd.value = { old: '', next: '' }
   } catch { /* 统一提示 */ }
 }
 
+function beforePwdClose(done) {
+  if (!mustChange.value) done()
+}
+
 onMounted(() => {
+  if (mustChange.value) pwdVisible.value = true
   request.get('/dashboard/todos').then((d) => {
     todoCount.value = (d.items || []).reduce((s, i) => s + (i.count || 1), 0)
   }).catch(() => {})

@@ -8,7 +8,7 @@ from openpyxl import Workbook
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from app.core.deps import get_current_user
+from app.core.deps import get_current_user, require_perm
 from app.db import get_db
 from app.models import Assessment, Detection, Image, Task, WorkOrder
 
@@ -59,7 +59,7 @@ def summary(task_id: int | None = None, start: str | None = None, end: str | Non
 
 @router.get("/export")
 def export(task_id: int | None = None, start: str | None = None, end: str | None = None,
-           db: Session = Depends(get_db), _u=Depends(get_current_user)):
+           db: Session = Depends(get_db), _u=Depends(require_perm("report:export"))):
     data = summary(task_id, start, end, db, _u)  # type: ignore[arg-type]
     if not data["rows"]:
         raise HTTPException(404, "所选范围内没有可导出的巡检数据")

@@ -1,0 +1,125 @@
+<template>
+  <div class="cockpit-page">
+    <div class="cockpit-heading">
+      <div>
+        <span>{{ config.eyebrow }}</span>
+        <h1>{{ config.title }}</h1>
+        <p>{{ stats.role_desc || '基于真实巡检业务数据的角色工作台' }}</p>
+      </div>
+      <div class="cockpit-heading__status">
+        <span><i :class="healthState" />{{ healthText }}</span>
+        <b>{{ clockText }}</b>
+      </div>
+    </div>
+
+    <div class="quick-actions">
+      <button v-for="action in config.actions" :key="action.path" @click="$router.push(action.path)">
+        <el-icon><component :is="action.icon" /></el-icon><span>{{ action.label }}</span><b>↗</b>
+      </button>
+    </div>
+
+    <div class="cockpit-metrics">
+      <MetricCard v-for="(item, index) in stats.cards.slice(0, 6)" :key="item.label"
+                  :label="item.label" :value="item.value" :hint="item.hint"
+                  :tone="item.type" :icon="metricIcons[index % metricIcons.length]" />
+      <div v-if="!loading && !stats.cards.length" class="cockpit-empty cockpit-empty--wide">暂无业务统计，录入真实任务后将在这里显示</div>
+    </div>
+
+    <div class="cockpit-grid">
+      <div class="cockpit-column cockpit-column--left">
+        <TechPanel title="巡检任务态势">
+          <TrendChart :labels="trend.labels" :series="trend.values" />
+        </TechPanel>
+        <TechPanel :title="stats.tables[0]?.title || '业务数据'" compact>
+          <div v-if="stats.tables[0]?.rows?.length" class="mini-table">
+            <div v-for="row in stats.tables[0].rows.slice(0, 6)" :key="row.id || JSON.stringify(row)">
+              <b>{{ row.name || row.title || row.code || row.role || `记录 ${row.id}` }}</b>
+              <span>{{ row.status || row.count || row.progress || row.level || '-' }}</span>
+            </div>
+          </div>
+          <div v-else class="cockpit-empty">{{ stats.tables[0]?.empty_text || '暂无业务数据' }}</div>
+        </TechPanel>
+      </div>
+
+      <div class="cockpit-center">
+        <AerialInspectionScene v-model:playing="playing" v-model:show-detections="showDetections"
+          scene-mode="demo" :telemetry="telemetry" :route-points="routePoints" :detections="demoDetections"
+          @select-detection="selected = $event" />
+        <div class="scene-caption">
+          <span><i class="online-dot" /> 图传链路稳定</span><span>GPS RTK FIX</span><span>航线进度 68%</span>
+          <b v-if="selected">目标：{{ selected.label }} · 置信度 {{ Math.round(selected.confidence * 100) }}%</b>
+        </div>
+      </div>
+
+      <div class="cockpit-column cockpit-column--right">
+        <TechPanel title="我的实时待办">
+          <div v-if="todos.length" class="todo-stream">
+            <button v-for="item in todos.slice(0, 6)" :key="item.type + item.title" @click="$router.push(item.link || '/home')">
+              <i :class="item.type?.includes('urgent') || item.type?.includes('overdue') ? 'danger' : ''" />
+              <span><b>{{ item.title }}</b><small>{{ item.hint || '点击进入业务页面' }}</small></span><strong>{{ item.count || 1 }}</strong>
+            </button>
+          </div>
+          <div v-else class="cockpit-empty">当前没有待办事项</div>
+        </TechPanel>
+        <TechPanel title="风险等级分布">
+          <div class="risk-rings">
+            <div v-for="(item, index) in riskItems" :key="item.label" :class="`risk-${index + 1}`">
+              <b>{{ item.value }}</b><span>{{ item.label }}</span>
+            </div>
+          </div>
+          <p class="data-note">数据源：当前数据库真实记录 · {{ generatedText }}</p>
+        </TechPanel>
+      </div>
+    </div>
+  </div>
+</template>
+
+<script setup>
+import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { DataLine, Film, Picture, Tickets, Warning } from '@element-plus/icons-vue'
+import request from '@/api/request'
+import { ROLE_COCKPIT } from '@/config/roleCockpit'
+import MetricCard from './MetricCard.vue'
+import TechPanel from './TechPanel.vue'
+import TrendChart from './TrendChart.vue'
+import AerialInspectionScene from './AerialInspectionScene.vue'
+import { useLiveClock } from './useLiveClock'
+
+const props = defineProps({ role: { type: String, required: true } })
+const config = computed(() => ROLE_COCKPIT[props.role] || ROLE_COCKPIT.viewer)
+const stats = reactive({ cards: [], tables: [], trends: [], distributions: [], role_desc: '', generated_at: '' })
+const todos = ref([]); const loading = ref(true); const health = ref('checking')
+const playing = ref(true); const showDetections = ref(true); const selected = ref(null)
+const now = useLiveClock(); let poller
+const metricIcons = [DataLine, Film, Picture, Warning, Tickets]
+const telemetry = { altitude: 86, speed: 12.4, battery: 78, heading: 126 }
+const routePoints = [{ x: .12, y: .82 }, { x: .48, y: .54 }, { x: .74, y: .18 }]
+const demoDetections = [
+  { id: 1, x: .27, y: .54, w: .16, h: .10, label: '路面损坏', confidence: .91 },
+  { id: 2, x: .57, y: .34, w: .13, h: .09, label: '疑似落石', confidence: .86 },
+  { id: 3, x: .68, y: .62, w: .14, h: .11, label: '边坡异常', confidence: .79 },
+]
+const clockText = computed(() => new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'medium', hour12: false }).format(now.value))
+const healthState = computed(() => health.value === 'online' ? 'online' : health.value === 'offline' ? 'offline' : '')
+const healthText = computed(() => health.value === 'online' ? '系统在线' : health.value === 'offline' ? '状态未知' : '正在检查')
+const generatedText = computed(() => stats.generated_at ? `更新于 ${stats.generated_at}` : '等待数据')
+const trend = computed(() => stats.trends[0] || { labels: [], values: [] })
+const riskItems = computed(() => {
+  const dist = stats.distributions.find((item) => item.key === 'risk_levels')?.items || []
+  return dist.length ? dist : ['Ⅰ级', 'Ⅱ级', 'Ⅲ级', 'Ⅳ级'].map((label) => ({ label, value: 0 }))
+})
+
+async function load() {
+  loading.value = true
+  const [statResult, todoResult, healthResult] = await Promise.allSettled([
+    request.get('/dashboard/stats'), request.get('/dashboard/todos'), request.get('/health'),
+  ])
+  if (statResult.status === 'fulfilled') Object.assign(stats, { trends: [], distributions: [], ...statResult.value })
+  if (todoResult.status === 'fulfilled') todos.value = todoResult.value.items || []
+  health.value = healthResult.status === 'fulfilled' && healthResult.value.ok ? 'online' : 'offline'
+  loading.value = false
+}
+function onVisibility() { if (!document.hidden) load() }
+onMounted(() => { load(); poller = window.setInterval(() => { if (!document.hidden) load() }, 60000); document.addEventListener('visibilitychange', onVisibility) })
+onBeforeUnmount(() => { window.clearInterval(poller); document.removeEventListener('visibilitychange', onVisibility) })
+</script>

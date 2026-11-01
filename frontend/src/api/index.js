@@ -3,6 +3,8 @@ import { tokenStore } from './request'
 
 export const authApi = {
   login: (data) => request.post('/auth/login', data),
+  demoLogin: (role) => request.post('/auth/demo-login', { role }),
+  health: () => request.get('/health'),
   logout: (data) => request.post('/auth/logout', data),
   me: () => request.get('/auth/me'),
   changePassword: (data) => request.put('/auth/password', data),

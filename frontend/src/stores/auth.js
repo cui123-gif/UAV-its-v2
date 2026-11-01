@@ -6,6 +6,7 @@ export const useAuthStore = defineStore('auth', {
     user: JSON.parse(localStorage.getItem('uav_user') || 'null'),
     perms: [],
     dict: { categories: [], levels: [], roles: [] },
+    demoLoginEnabled: false,
   }),
   getters: {
     isLogin: (s) => !!s.user,
@@ -20,6 +21,22 @@ export const useAuthStore = defineStore('auth', {
       tokenStore.setRefresh(data.refresh_token)
       await this.loadMe()
       return this.user
+    },
+    async demoLogin(role) {
+      const data = await authApi.demoLogin(role)
+      tokenStore.set(data.access_token)
+      tokenStore.setRefresh(data.refresh_token)
+      await this.loadMe()
+      return this.user
+    },
+    async loadCapabilities() {
+      try {
+        const health = await authApi.health()
+        this.demoLoginEnabled = health.capabilities?.demo_login === true
+      } catch {
+        this.demoLoginEnabled = false
+      }
+      return this.demoLoginEnabled
     },
     async loadMe() {
       const me = await authApi.me()

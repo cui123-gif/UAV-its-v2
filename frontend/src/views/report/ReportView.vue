@@ -4,7 +4,7 @@
       <el-date-picker v-model="range" type="daterange" value-format="YYYY-MM-DD"
                       start-placeholder="开始日期" end-placeholder="结束日期" @change="load" />
       <el-button type="primary" :icon="Search" @click="load">统计</el-button>
-      <el-button :icon="Download" @click="onExport">导出 xlsx</el-button>
+      <el-button v-if="auth.can('report:export')" :icon="Download" @click="onExport">导出 xlsx</el-button>
       <span class="muted">报告数据全部来自数据库真实聚合，无数据时不会填充任何示例值</span>
     </div>
 
@@ -42,9 +42,11 @@ import { onMounted, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Download, Search } from '@element-plus/icons-vue'
 import { reportApi } from '@/api/business'
+import { useAuthStore } from '@/stores/auth'
 
 const range = ref([])
 const summary = ref(null)
+const auth = useAuthStore()
 
 async function load() {
   const p = {}

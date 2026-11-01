@@ -11,6 +11,7 @@
     .venv/Scripts/python.exe scripts/reset_demo.py --purge-users  # 额外删除演示账号以外的账号
 """
 import os
+import secrets
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -18,6 +19,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from sqlalchemy import text
 
 from app.core.security import hash_password
+from app.core.demo_accounts import DEMO_ACCOUNTS
 from app.db import SessionLocal
 from app.models import RefreshToken, User
 
@@ -27,22 +29,13 @@ BUSINESS_TABLES = [
     "model_versions", "audit_logs", "refresh_tokens",
 ]
 
-DEMO_ACCOUNTS = [
-    ("admin", "Admin@uav123", "系统管理员", "admin"),
-    ("operator01", "Passw0rd2026", "张巡检", "operator"),
-    ("reviewer01", "Passw0rd2026", "李复核", "reviewer"),
-    ("decision01", "Passw0rd2026", "王科长", "decision"),
-    ("viewer01", "Passw0rd2026", "赵查看", "viewer"),
-]
-
-
 def main():
     with_accounts = "--accounts" in sys.argv
     purge_users = "--purge-users" in sys.argv
     db = SessionLocal()
     try:
         if purge_users:
-            keep = {u[0] for u in DEMO_ACCOUNTS}
+            keep = {item["username"] for item in DEMO_ACCOUNTS.values()} | {"admin"}
             removed = 0
             for u in db.query(User).filter(~User.username.in_(keep)).all():
                 db.query(RefreshToken).filter(RefreshToken.user_id == u.id).delete()
@@ -58,18 +51,21 @@ def main():
         print("已清空业务数据：", ", ".join(BUSINESS_TABLES))
 
         if with_accounts:
-            for username, pwd, real_name, role in DEMO_ACCOUNTS:
+            for role, account in DEMO_ACCOUNTS.items():
+                username, real_name = account["username"], account["real_name"]
                 u = db.query(User).filter(User.username == username).first()
                 if not u:
                     u = User(username=username, role=role, status="active")
                     db.add(u)
-                u.password_hash = hash_password(pwd)
+                    u.password_hash = hash_password(secrets.token_urlsafe(32))
                 u.real_name = real_name
-                u.must_change_password = username == "admin"
+                u.role = role
+                u.status = "active"
+                u.must_change_password = False
             db.commit()
-            print("已就绪账号：")
-            for username, pwd, _, role in DEMO_ACCOUNTS:
-                print(f"  {role:<9} {username:<12} {pwd}")
+            print("已就绪独立演示账号（仅通过快捷角色入口登录，不公开密码）：")
+            for role, account in DEMO_ACCOUNTS.items():
+                print(f"  {role:<9} {account['username']}")
         else:
             n = db.query(User).count()
             print(f"保留账号 {n} 个（未做改动）")
