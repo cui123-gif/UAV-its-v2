@@ -12,7 +12,8 @@ TIMEOUT = 30.0
 
 
 def health() -> dict:
-    with httpx.Client(timeout=5.0) as c:
+    # Vision service is an internal/local hop. Never send it through a workstation proxy.
+    with httpx.Client(timeout=5.0, trust_env=False) as c:
         r = c.get(f"{settings.ai_service_url}/health")
         r.raise_for_status()
         return r.json()
@@ -23,7 +24,7 @@ def detect_image(storage_abs_path: str, conf: float = 0.35, iou: float = 0.45) -
     with open(storage_abs_path, "rb") as f:
         files = {"file": (storage_abs_path.split("/")[-1], f.read())}
     try:
-        with httpx.Client(timeout=TIMEOUT) as c:
+        with httpx.Client(timeout=TIMEOUT, trust_env=False) as c:
             r = c.post(f"{settings.ai_service_url}/detect",
                        files=files, data={"conf": conf, "iou": iou})
     except httpx.RequestError as e:
