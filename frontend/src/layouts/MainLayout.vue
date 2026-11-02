@@ -59,6 +59,8 @@
       <div class="content"><router-view /></div>
     </div>
 
+    <AiAssistant v-if="auth.isLogin && auth.user?.id" :user-id="auth.user.id" :can-report="auth.can('ai:report')" />
+
     <el-dialog v-model="pwdVisible" :title="mustChange ? '首次登录 · 必须修改密码' : '修改密码'" width="380px"
                :show-close="!mustChange" :close-on-click-modal="!mustChange"
                :close-on-press-escape="!mustChange" :before-close="beforePwdClose">
@@ -84,6 +86,7 @@ import { useAuthStore } from '@/stores/auth'
 import { menuOfRole } from '@/menu'
 import request from '@/api/request'
 import { authApi } from '@/api'
+import AiAssistant from '@/components/assistant/AiAssistant.vue'
 
 const route = useRoute()
 const router = useRouter()

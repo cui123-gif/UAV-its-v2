@@ -84,3 +84,9 @@ export const videoInspectionsApi = {
   }),
   retry: (id) => request.post(`/video-inspections/${id}/retry`),
 }
+
+export const aiApi = {
+  status: () => request.get('/ai/status', { timeout: 40000 }),
+  chat: (data) => request.post('/ai/chat', data, { timeout: 40000 }),
+  report: (data) => request.post('/ai/report', data, { timeout: 40000 }),
+}
