@@ -113,7 +113,11 @@ def retry_job(job_id: int, request: Request, db: Session = Depends(get_db),
     try:
         cleanup_job_results(db, job)
     except ProtectedVideoResultsError as exc:
-        job.status = "failed"
+        db.rollback()
+        db.query(VideoInspectionJob).filter(
+            VideoInspectionJob.id == job_id,
+            VideoInspectionJob.status == "retrying",
+        ).update({VideoInspectionJob.status: "failed"}, synchronize_session=False)
         db.commit()
         raise HTTPException(409, str(exc)) from exc
     job.status = "queued"; job.error_message = None

@@ -27,6 +27,27 @@ class ProtectedVideoResultsError(RuntimeError):
     """Raised when retry would destroy manually reviewed or downstream data."""
 
 
+def lock_detection_for_downstream(db: Session, detection_id: int) -> Detection | None:
+    """Lock a detection before creating review/assessment/order data.
+
+    The retry path takes the same row lock. If retry claimed the job first, new
+    downstream writes are rejected; if downstream locked first, cleanup waits
+    and then observes the newly committed protection record.
+    """
+    detection = db.query(Detection).filter(Detection.id == detection_id).with_for_update().first()
+    if not detection:
+        return None
+    retrying = db.query(VideoInspectionJob.id).join(
+        VideoJobFrame, VideoJobFrame.job_id == VideoInspectionJob.id
+    ).filter(
+        VideoJobFrame.image_id == detection.image_id,
+        VideoInspectionJob.status == "retrying",
+    ).first()
+    if retrying:
+        raise ProtectedVideoResultsError("所属视频任务正在重试，暂不能写入复核或处置数据")
+    return detection
+
+
 def submit_video_job(job_id: int):
     return VIDEO_EXECUTOR.submit(process_video_job, job_id)
 
@@ -158,11 +179,14 @@ def process_video_job(
 
 def cleanup_job_results(db: Session, job: VideoInspectionJob) -> None:
     """Delete every positive frame associated with a job; safe to call repeatedly."""
-    rows = db.query(VideoJobFrame).filter(VideoJobFrame.job_id == job.id).all()
+    rows = db.query(VideoJobFrame).filter(
+        VideoJobFrame.job_id == job.id
+    ).order_by(VideoJobFrame.id).with_for_update().all()
     image_ids = [row.image_id for row in rows]
-    detection_ids = [row[0] for row in db.query(Detection.id).filter(
+    detections = db.query(Detection).filter(
         Detection.image_id.in_(image_ids)
-    ).all()] if image_ids else []
+    ).order_by(Detection.id).with_for_update().all() if image_ids else []
+    detection_ids = [row.id for row in detections]
     if detection_ids and (
         db.query(Review.id).filter(Review.detection_id.in_(detection_ids)).first()
         or db.query(Assessment.id).filter(Assessment.detection_id.in_(detection_ids)).first()

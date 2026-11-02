@@ -139,5 +139,6 @@ def test_retry_refuses_to_delete_manually_reviewed_results(tmp_path, monkeypatch
     response = client.post("/api/video-inspections/2/retry")
 
     assert response.status_code == 409
+    db.expire_all()
     assert db.get(VideoInspectionJob, 2).status == "failed"
     assert db.get(Image, 3) is not None

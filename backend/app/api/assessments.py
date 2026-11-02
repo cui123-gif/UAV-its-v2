@@ -11,6 +11,7 @@ from app.db import get_db
 from app.models import Assessment, Detection, Image
 from app.services import assessment as assess_service
 from app.services.audit import write_audit
+from app.services.video_inspection import ProtectedVideoResultsError, lock_detection_for_downstream
 
 router = APIRouter(prefix="/assessments", tags=["评估"])
 
@@ -47,7 +48,10 @@ def get_assessment(pk: int, db: Session = Depends(get_db), _u=Depends(get_curren
 def generate(detection_id: int, request: Request, db: Session = Depends(get_db),
              user=Depends(require_perm("detect:trigger"))):
     """对检测结果生成评估（检测完成后由操作员触发，或复核通过后自动生成）。"""
-    d = db.get(Detection, detection_id)
+    try:
+        d = lock_detection_for_downstream(db, detection_id)
+    except ProtectedVideoResultsError as exc:
+        raise HTTPException(409, str(exc)) from exc
     if not d:
         raise HTTPException(404, "检测结果不存在")
     res = assess_service.evaluate(d)

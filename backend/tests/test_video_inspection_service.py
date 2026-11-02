@@ -11,7 +11,7 @@ from sqlalchemy.pool import StaticPool
 
 from app.db import Base
 from app.models import Detection, Image, Review, Task, VideoInspectionJob, VideoJobFrame
-from app.services import video_inspection
+from app.services import storage, video_inspection
 
 
 def make_session():
@@ -55,9 +55,11 @@ def seed_job(Session, private_root: Path, filename="flight.avi"):
 def configure(monkeypatch, tmp_path):
     private = tmp_path / "private"; public = tmp_path / "public"
     private.mkdir(); public.mkdir()
-    monkeypatch.setattr(video_inspection, "settings", SimpleNamespace(
+    test_settings = SimpleNamespace(
         video_private_path=private, upload_path=public, video_max_sampled_frames=10,
-    ))
+    )
+    monkeypatch.setattr(video_inspection, "settings", test_settings)
+    monkeypatch.setattr(storage, "settings", test_settings)
     return private, public
 
 
@@ -209,3 +211,16 @@ def test_cleanup_refuses_results_that_entered_manual_review(tmp_path, monkeypatc
         assert db.query(Image).count() == 3
         assert db.query(Detection).count() == 3
         assert db.query(VideoJobFrame).count() == 3
+
+
+def test_downstream_write_is_rejected_after_retry_claim(tmp_path, monkeypatch):
+    private, _public = configure(monkeypatch, tmp_path)
+    Session = make_session(); job_id = seed_job(Session, private)
+    video_inspection.process_video_job(job_id, session_factory=Session, detector=lambda *_a, **_k: raw_detection())
+    with Session() as db:
+        job = db.get(VideoInspectionJob, job_id)
+        job.status = "retrying"; db.commit()
+        detection_id = db.query(Detection.id).first()[0]
+
+        with pytest.raises(video_inspection.ProtectedVideoResultsError):
+            video_inspection.lock_detection_for_downstream(db, detection_id)

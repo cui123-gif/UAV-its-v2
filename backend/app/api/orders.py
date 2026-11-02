@@ -8,8 +8,9 @@ from sqlalchemy.orm import Session
 
 from app.core.deps import get_current_user, require_perm
 from app.db import get_db
-from app.models import OrderEvent, User, WorkOrder
+from app.models import Detection, OrderEvent, User, WorkOrder
 from app.services.audit import write_audit
+from app.services.video_inspection import ProtectedVideoResultsError, lock_detection_for_downstream
 
 router = APIRouter(prefix="/orders", tags=["工单"])
 
@@ -73,6 +74,13 @@ def get_order(pk: int, db: Session = Depends(get_db), _u=Depends(get_current_use
 @router.post("")
 def create_order(body: OrderIn, request: Request, db: Session = Depends(get_db),
                  user=Depends(require_perm("order:manage"))):
+    if body.detection_id:
+        try:
+            detection = lock_detection_for_downstream(db, body.detection_id)
+        except ProtectedVideoResultsError as exc:
+            raise HTTPException(409, str(exc)) from exc
+        if not detection:
+            raise HTTPException(404, "检测结果不存在")
     o = WorkOrder(code=next_code(db), status="pending", creator_id=user.id,
                   **body.model_dump())
     db.add(o)
