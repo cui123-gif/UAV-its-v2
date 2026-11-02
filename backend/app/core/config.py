@@ -28,6 +28,9 @@ class Settings(BaseSettings):
 
     upload_dir: str = "uploads"
     image_max_mb: int = 50
+    video_max_mb: int = 1024
+    video_private_dir: str = "private_uploads"
+    video_max_sampled_frames: int = 900
     demo_login_enabled: bool = False
     demo_admin_password: str = ""
     demo_operator_password: str = ""
@@ -53,6 +56,12 @@ class Settings(BaseSettings):
     @property
     def upload_path(self) -> Path:
         p = BASE_DIR / self.upload_dir
+        p.mkdir(parents=True, exist_ok=True)
+        return p
+
+    @property
+    def video_private_path(self) -> Path:
+        p = BASE_DIR / self.video_private_dir
         p.mkdir(parents=True, exist_ok=True)
         return p
 
