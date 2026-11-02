@@ -8,7 +8,9 @@ from app.db import get_db
 from app.models import Detection, Image, Task, VideoInspectionJob, VideoJobFrame
 from app.services import video_storage
 from app.services.audit import write_audit
-from app.services.video_inspection import cleanup_job_results, submit_video_job
+from app.services.video_inspection import (
+    ProtectedVideoResultsError, cleanup_job_results, submit_video_job,
+)
 
 router = APIRouter(prefix="/video-inspections", tags=["视频巡检"])
 
@@ -100,7 +102,20 @@ def retry_job(job_id: int, request: Request, db: Session = Depends(get_db),
         raise HTTPException(404, "视频巡检任务不存在")
     if job.status != "failed":
         raise HTTPException(409, "只有失败任务可以重试")
-    cleanup_job_results(db, job)
+    claimed = db.query(VideoInspectionJob).filter(
+        VideoInspectionJob.id == job_id,
+        VideoInspectionJob.status == "failed",
+    ).update({VideoInspectionJob.status: "retrying"}, synchronize_session=False)
+    db.commit()
+    if claimed != 1:
+        raise HTTPException(409, "该任务已被其他请求重试")
+    job = db.get(VideoInspectionJob, job_id)
+    try:
+        cleanup_job_results(db, job)
+    except ProtectedVideoResultsError as exc:
+        job.status = "failed"
+        db.commit()
+        raise HTTPException(409, str(exc)) from exc
     job.status = "queued"; job.error_message = None
     db.commit()
     write_audit(db, user, "video:retry", job.filename, {"job_id": job.id}, request)

@@ -11,13 +11,20 @@ from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
 from app.db import SessionLocal
-from app.models import Detection, Image, Task, VideoInspectionJob, VideoJobFrame
+from app.models import (
+    Assessment, Detection, Image, Review, Task, VideoInspectionJob,
+    VideoJobFrame, WorkOrder,
+)
 from app.services import ai_client
 from app.services.detect_pipeline import save_detections
 from app.services.storage import save_generated_image
 
 settings = get_settings()
 VIDEO_EXECUTOR = ThreadPoolExecutor(max_workers=1, thread_name_prefix="video-inspection")
+
+
+class ProtectedVideoResultsError(RuntimeError):
+    """Raised when retry would destroy manually reviewed or downstream data."""
 
 
 def submit_video_job(job_id: int):
@@ -47,19 +54,26 @@ def process_video_job(
     detector = detector or ai_client.detect_image
     db = session_factory()
     capture = None
+    uncommitted_image_path: Path | None = None
     try:
+        claimed = db.query(VideoInspectionJob).filter(
+            VideoInspectionJob.id == job_id,
+            VideoInspectionJob.status == "queued",
+        ).update({
+            VideoInspectionJob.status: "processing",
+            VideoInspectionJob.started_at: datetime.now(),
+            VideoInspectionJob.finished_at: None,
+            VideoInspectionJob.error_message: None,
+        }, synchronize_session=False)
+        db.commit()
+        if claimed != 1:
+            return
         job = db.get(VideoInspectionJob, job_id)
         if not job:
             return
         task = db.get(Task, job.task_id)
         if not task:
             raise RuntimeError("关联巡检任务不存在")
-        job.status = "processing"
-        job.started_at = datetime.now()
-        job.finished_at = None
-        job.error_message = None
-        db.commit()
-
         capture = cv2.VideoCapture(str(_video_path(job)))
         if not capture.isOpened():
             raise RuntimeError("视频无法读取或文件已损坏")
@@ -105,7 +119,8 @@ def process_video_job(
                 {"video_job_id": job.id, "frame_index": frame_index,
                  "timestamp_ms": int(frame_index / fps * 1000)},
             )
-            saved = save_detections(db, image, raw)
+            uncommitted_image_path = (settings.upload_path / image.storage_path).resolve()
+            saved = save_detections(db, image, raw, commit=False)
             db.add(VideoJobFrame(
                 job_id=job.id, image_id=image.id, frame_index=frame_index,
                 timestamp_ms=int(frame_index / fps * 1000),
@@ -116,6 +131,7 @@ def process_video_job(
             result_ids.append(image.id)
             job.result_image_ids = json.dumps(result_ids)
             db.commit()
+            uncommitted_image_path = None
 
         job.status = "completed"
         job.progress_percent = 100
@@ -124,6 +140,10 @@ def process_video_job(
         db.commit()
     except Exception as exc:
         db.rollback()
+        if uncommitted_image_path is not None:
+            root = settings.upload_path.resolve()
+            if uncommitted_image_path.is_relative_to(root):
+                uncommitted_image_path.unlink(missing_ok=True)
         job = db.get(VideoInspectionJob, job_id)
         if job:
             job.status = "failed"
@@ -139,6 +159,16 @@ def process_video_job(
 def cleanup_job_results(db: Session, job: VideoInspectionJob) -> None:
     """Delete every positive frame associated with a job; safe to call repeatedly."""
     rows = db.query(VideoJobFrame).filter(VideoJobFrame.job_id == job.id).all()
+    image_ids = [row.image_id for row in rows]
+    detection_ids = [row[0] for row in db.query(Detection.id).filter(
+        Detection.image_id.in_(image_ids)
+    ).all()] if image_ids else []
+    if detection_ids and (
+        db.query(Review.id).filter(Review.detection_id.in_(detection_ids)).first()
+        or db.query(Assessment.id).filter(Assessment.detection_id.in_(detection_ids)).first()
+        or db.query(WorkOrder.id).filter(WorkOrder.detection_id.in_(detection_ids)).first()
+    ):
+        raise ProtectedVideoResultsError("已有结果进入复核、评估或工单流程，禁止重试覆盖")
     task = db.get(Task, job.task_id)
     removed = 0
     root = settings.upload_path.resolve()
@@ -162,15 +192,21 @@ def cleanup_job_results(db: Session, job: VideoInspectionJob) -> None:
     job.error_message = None
     job.started_at = None
     job.finished_at = None
-    db.commit()
 
 
 def recover_interrupted_jobs(db: Session) -> int:
-    jobs = db.query(VideoInspectionJob).filter(VideoInspectionJob.status == "processing").all()
-    for job in jobs:
+    interrupted = db.query(VideoInspectionJob).filter(
+        VideoInspectionJob.status.in_(["processing", "retrying"])
+    ).all()
+    queued_ids = [row[0] for row in db.query(VideoInspectionJob.id).filter(
+        VideoInspectionJob.status == "queued"
+    ).order_by(VideoInspectionJob.id).all()]
+    for job in interrupted:
         job.status = "failed"
         job.error_message = "服务重启导致任务中断，请重试"
         job.finished_at = datetime.now()
-    if jobs:
+    if interrupted:
         db.commit()
-    return len(jobs)
+    for job_id in queued_ids:
+        submit_video_job(job_id)
+    return len(interrupted) + len(queued_ids)

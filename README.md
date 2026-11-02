@@ -261,6 +261,7 @@ backend/.venv/Scripts/python.exe backend/scripts/reset_demo.py --accounts
 - 支持 MP4 / MOV / AVI，默认最大 1024 MB；采样间隔 0.5–30 秒，单任务最多采样 900 帧。
 - 上传接口立即返回异步任务；前端每 2 秒轮询进度。后端单工作线程逐帧调用现有视觉模型，只有检出病害的关键帧才写入 `images`、`detections` 与视频帧关联表。
 - 原始视频只保存在 `backend/private_uploads/`，没有公开 URL。重复视频按“任务 + SHA-256”返回 409，失败任务可显式重试；进程重启会把中断任务恢复到可重试状态。
+- Docker 部署使用独立的 `uav_private_videos` 卷持久化原始视频；nginx 接收上限为 1100 MB，前端上传超时为 30 分钟，以覆盖 1024 MB 业务上限及 multipart 开销。
 - 当前没有 `weights/best.onnx` 时，任务必须如实失败并显示模型未加载，绝不生成假检测框。
 
 ### 6.2 “小路”企业 AI 助手

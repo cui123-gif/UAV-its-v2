@@ -42,7 +42,7 @@ import DetectionFrameCard from '@/components/video/DetectionFrameCard.vue'
 
 const auth = useAuthStore(); const tasks = ref([]); const jobs = ref([]); const detail = ref(null)
 const selectedTaskId = ref(null); const sampleInterval = ref(2); const loading = ref(false); const detailError = ref(false)
-const uploading = ref(false); const uploadProgress = ref(0); let poller
+const uploading = ref(false); const uploadProgress = ref(0); let poller; let disposed = false
 const allowed = new Set(['mp4','mov','avi','mkv'])
 
 async function load() { loading.value = true; try { jobs.value = await videoInspectionsApi.list() } finally { loading.value = false } }
@@ -60,8 +60,13 @@ async function uploadSelectedFile(file) {
 }
 function onFileChange(event) { const file = event.target.files?.[0]; if (file) uploadSelectedFile(file); event.target.value = '' }
 
-onMounted(async () => { tasks.value = await tasksApi.list(); await load(); poller = window.setInterval(refreshActive, 2000) })
-onBeforeUnmount(() => window.clearInterval(poller))
+onMounted(async () => {
+  tasks.value = await tasksApi.list()
+  if (disposed) return
+  await load()
+  if (!disposed) poller = window.setInterval(refreshActive, 2000)
+})
+onBeforeUnmount(() => { disposed = true; window.clearInterval(poller) })
 defineExpose({ uploadSelectedFile, selectedTaskId })
 </script>
 

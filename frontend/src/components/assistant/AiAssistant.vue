@@ -121,12 +121,25 @@ async function send() {
   add({ role: 'user', content })
   input.value = ''; loading.value = true; error.value = ''
   try {
-    const messages = history.value.slice(-12).map(({ role, content: text }) => ({ role, content: text }))
+    const messages = boundedMessages(history.value)
     const result = await aiApi.chat({ messages })
     add({ role: 'assistant', content: result.reply })
   } catch (exc) {
     error.value = exc.response?.data?.detail || '小路暂时无法响应，请稍后重试'
   } finally { loading.value = false }
+}
+function boundedMessages(source) {
+  const selected = []
+  let remaining = 12000
+  for (let index = source.length - 1; index >= 0 && selected.length < 12 && remaining > 0; index -= 1) {
+    const item = source[index]
+    if (!['user', 'assistant'].includes(item.role)) continue
+    const content = String(item.content || '').slice(0, Math.min(4000, remaining))
+    if (!content) continue
+    selected.unshift({ role: item.role, content })
+    remaining -= content.length
+  }
+  return selected
 }
 async function generateReport() {
   if (!props.canReport || !selectedTaskId.value || loading.value) return

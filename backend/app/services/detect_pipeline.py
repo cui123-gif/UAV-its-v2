@@ -19,7 +19,7 @@ MAX_WORKERS = 8
 CLS_TO_KEY = {v["cls"]: k for k, v in CATEGORIES.items()}
 
 
-def save_detections(db: Session, image: Image, raw: list[dict]) -> list[Detection]:
+def save_detections(db: Session, image: Image, raw: list[dict], *, commit: bool = True) -> list[Detection]:
     """把 ai-service 返回的原始结果落库（主线程调用，避免多线程共享会话）。"""
     mv = db.query(ModelVersion).filter(ModelVersion.is_active == 1).first()
     image.detect_status = "detecting"
@@ -47,7 +47,8 @@ def save_detections(db: Session, image: Image, raw: list[dict]) -> list[Detectio
         saved.append(det)
     db.flush()
     image.detect_status = "detected"
-    db.commit()
+    if commit:
+        db.commit()
     return saved
 
 

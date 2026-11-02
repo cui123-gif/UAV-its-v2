@@ -11,7 +11,7 @@ from sqlalchemy.pool import StaticPool
 from app.api import video_inspections
 from app.core.deps import get_current_user
 from app.db import Base, get_db
-from app.models import Detection, Image, Task, VideoInspectionJob, VideoJobFrame
+from app.models import Detection, Image, Review, Task, VideoInspectionJob, VideoJobFrame
 
 
 def build_client(tmp_path, monkeypatch, role="operator"):
@@ -121,3 +121,23 @@ def test_retry_requires_write_permission_and_failed_state(tmp_path, monkeypatch)
     assert queued == [2]
     db.get(VideoInspectionJob, 2).status = "completed"; db.commit()
     assert viewer.post("/api/video-inspections/2/retry").status_code == 409
+
+
+def test_retry_refuses_to_delete_manually_reviewed_results(tmp_path, monkeypatch):
+    client, db, _queued = build_client(tmp_path, monkeypatch, role="operator")
+    job = VideoInspectionJob(id=2, task_id=1, filename="flight.mp4", storage_path="private.mp4",
+        video_format="MP4", size_bytes=10, checksum="sha", status="failed",
+        progress_percent=30, sample_interval_seconds=2, error_message="offline")
+    image = Image(id=3, task_id=1, filename="frame.jpg", storage_path="TASK/frame.jpg",
+        format="JPEG", size_bytes=10, width=100, height=80, detect_status="detected")
+    detection = Detection(id=4, image_id=3, task_id=1, cls="surface_damage", conf=.9,
+        bbox_x=.1, bbox_y=.2, bbox_w=.3, bbox_h=.2, level=2, review_status="confirmed")
+    frame = VideoJobFrame(id=5, job_id=2, image_id=3, frame_index=20, timestamp_ms=2000)
+    review = Review(id=6, detection_id=4, action="confirm", comment="现场确认")
+    db.add_all([job, image, detection, frame, review]); db.commit()
+
+    response = client.post("/api/video-inspections/2/retry")
+
+    assert response.status_code == 409
+    assert db.get(VideoInspectionJob, 2).status == "failed"
+    assert db.get(Image, 3) is not None

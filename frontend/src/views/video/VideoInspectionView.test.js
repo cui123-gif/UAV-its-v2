@@ -16,7 +16,7 @@ vi.mock('@/api/business', () => ({ videoInspectionsApi: api, tasksApi }))
 
 describe('video inspection workspace', () => {
   beforeEach(() => {
-    vi.clearAllMocks(); vi.useFakeTimers()
+    vi.clearAllMocks(); vi.useFakeTimers(); vi.clearAllTimers()
     tasksApi.list.mockResolvedValue([{ id: 1, code: 'TASK-001', name: '真实巡检' }])
     api.list.mockResolvedValue([{ id: 9, task_id: 1, filename: 'flight.mp4', status: 'processing', progress_percent: 42,
       sampled_frames: 8, positive_frames: 1, detection_count: 2 }])
@@ -58,13 +58,26 @@ describe('video inspection workspace', () => {
 
   it('renders real detection boxes and navigates to disease records', async () => {
     const result = { frame_index: 20, timestamp_ms: 2000,
-      image: { id: 3, url: '/uploads/TASK/frame.jpg', filename: 'frame.jpg' },
+      image: { id: 3, url: '/uploads/TASK/frame.jpg', filename: 'frame.jpg', width: 640, height: 480 },
       detections: [{ id: 4, cls: 'surface_damage', conf: .9, bbox: [.1, .2, .3, .2] }] }
     const wrapper = mount(DetectionFrameCard, { props: { result } })
     const box = wrapper.find('.frame-detection-box')
     expect(box.attributes('style')).toContain('left: 10%')
     expect(box.attributes('style')).toContain('width: 30%')
+    expect(wrapper.get('.frame-canvas').attributes('style')).toContain('aspect-ratio: 640 / 480')
     await wrapper.find('[data-testid="open-detections"]').trigger('click')
     expect(push).toHaveBeenCalledWith('/detections')
+  })
+
+  it('does not start polling after the view was unmounted during initial loading', async () => {
+    let resolveTasks
+    tasksApi.list.mockReturnValue(new Promise((resolve) => { resolveTasks = resolve }))
+    const wrapper = mount(VideoInspectionView)
+    wrapper.unmount()
+    api.get.mockClear()
+    resolveTasks([])
+    await flushPromises()
+    await vi.advanceTimersByTimeAsync(4000)
+    expect(api.get).not.toHaveBeenCalled()
   })
 })

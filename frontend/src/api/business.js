@@ -81,6 +81,7 @@ export const videoInspectionsApi = {
   get: (id) => request.get(`/video-inspections/${id}`),
   upload: (formData, onUploadProgress) => request.post('/video-inspections', formData, {
     headers: { 'Content-Type': 'multipart/form-data' }, onUploadProgress,
+    timeout: 30 * 60 * 1000,
   }),
   retry: (id) => request.post(`/video-inspections/${id}/retry`),
 }

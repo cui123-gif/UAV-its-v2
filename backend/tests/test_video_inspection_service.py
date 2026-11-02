@@ -4,12 +4,13 @@ from types import SimpleNamespace
 
 import cv2
 import numpy as np
+import pytest
 from sqlalchemy import create_engine, event
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from app.db import Base
-from app.models import Detection, Image, Task, VideoInspectionJob, VideoJobFrame
+from app.models import Detection, Image, Review, Task, VideoInspectionJob, VideoJobFrame
 from app.services import video_inspection
 
 
@@ -160,3 +161,51 @@ def test_cleanup_is_idempotent_and_recover_marks_interrupted_jobs(tmp_path, monk
 
 def test_video_executor_is_single_worker_to_protect_model_service():
     assert video_inspection.VIDEO_EXECUTOR._max_workers == 1
+
+
+def test_completed_job_cannot_be_processed_twice(tmp_path, monkeypatch):
+    private, _public = configure(monkeypatch, tmp_path)
+    Session = make_session(); job_id = seed_job(Session, private)
+    video_inspection.process_video_job(job_id, session_factory=Session, detector=lambda *_a, **_k: raw_detection())
+
+    video_inspection.process_video_job(job_id, session_factory=Session, detector=lambda *_a, **_k: raw_detection())
+
+    with Session() as db:
+        assert db.get(VideoInspectionJob, job_id).status == "completed"
+        assert db.query(Image).count() == 3
+        assert db.query(Detection).count() == 3
+        assert db.query(VideoJobFrame).count() == 3
+
+
+def test_recovery_resubmits_queued_jobs_and_fails_interrupted_jobs(tmp_path, monkeypatch):
+    private, _public = configure(monkeypatch, tmp_path)
+    Session = make_session(); queued_id = seed_job(Session, private)
+    with Session() as db:
+        second = VideoInspectionJob(id=3, task_id=1, filename="running.avi", storage_path="flight.avi",
+            video_format="AVI", size_bytes=10, checksum="running", status="processing",
+            progress_percent=20, sample_interval_seconds=1)
+        db.add(second); db.commit()
+        submitted = []
+        monkeypatch.setattr(video_inspection, "submit_video_job", lambda job_id: submitted.append(job_id))
+
+        assert video_inspection.recover_interrupted_jobs(db) == 2
+        assert submitted == [queued_id]
+        assert db.get(VideoInspectionJob, queued_id).status == "queued"
+        assert db.get(VideoInspectionJob, 3).status == "failed"
+
+
+def test_cleanup_refuses_results_that_entered_manual_review(tmp_path, monkeypatch):
+    private, _public = configure(monkeypatch, tmp_path)
+    Session = make_session(); job_id = seed_job(Session, private)
+    video_inspection.process_video_job(job_id, session_factory=Session, detector=lambda *_a, **_k: raw_detection())
+    with Session() as db:
+        detection = db.query(Detection).first()
+        db.add(Review(detection_id=detection.id, action="confirm", comment="已人工确认")); db.commit()
+        job = db.get(VideoInspectionJob, job_id)
+
+        with pytest.raises(video_inspection.ProtectedVideoResultsError):
+            video_inspection.cleanup_job_results(db, job)
+
+        assert db.query(Image).count() == 3
+        assert db.query(Detection).count() == 3
+        assert db.query(VideoJobFrame).count() == 3

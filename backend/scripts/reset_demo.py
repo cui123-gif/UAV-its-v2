@@ -24,6 +24,7 @@ from app.db import SessionLocal
 from app.models import RefreshToken, User
 
 BUSINESS_TABLES = [
+    "video_job_frames", "video_inspection_jobs",
     "order_events", "work_orders", "reviews", "assessments", "detections",
     "images", "tasks", "flight_routes", "devices", "roads",
     "model_versions", "audit_logs", "refresh_tokens",

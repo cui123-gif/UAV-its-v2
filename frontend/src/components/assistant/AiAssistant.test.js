@@ -62,4 +62,22 @@ describe('AiAssistant', () => {
     expect(wrapper.text()).toContain('企业大模型未配置')
     expect(wrapper.get('[aria-label="发送消息"]').attributes('disabled')).toBeDefined()
   })
+
+  it('keeps outbound chat within the server character budget', async () => {
+    localStorage.setItem('uavits.ai.history.12', JSON.stringify([
+      { role: 'user', content: '甲'.repeat(4000), ts: 1 },
+      { role: 'assistant', content: '乙'.repeat(9000), report: true, ts: 2 },
+      { role: 'user', content: '丙'.repeat(4000), ts: 3 },
+    ]))
+    const wrapper = mount(AiAssistant, { props: { userId: 12, canReport: false } })
+    await wrapper.get('[aria-label="打开小路 AI 助手"]').trigger('click'); await flushPromises()
+    await wrapper.get('textarea').setValue('新的问题')
+    await wrapper.get('[aria-label="发送消息"]').trigger('click'); await flushPromises()
+
+    const messages = chat.mock.calls[0][0].messages
+    expect(messages.length).toBeLessThanOrEqual(12)
+    expect(messages.every((item) => item.content.length <= 4000)).toBe(true)
+    expect(messages.reduce((sum, item) => sum + item.content.length, 0)).toBeLessThanOrEqual(12000)
+    expect(messages.at(-1).content).toBe('新的问题')
+  })
 })
