@@ -75,3 +75,12 @@ export const dashboardApi = {
   stats: () => request.get('/dashboard/stats'),
   todos: () => request.get('/dashboard/todos'),
 }
+
+export const videoInspectionsApi = {
+  list: (params) => request.get('/video-inspections', { params }),
+  get: (id) => request.get(`/video-inspections/${id}`),
+  upload: (formData, onUploadProgress) => request.post('/video-inspections', formData, {
+    headers: { 'Content-Type': 'multipart/form-data' }, onUploadProgress,
+  }),
+  retry: (id) => request.post(`/video-inspections/${id}/retry`),
+}

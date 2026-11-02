@@ -15,6 +15,7 @@ const routes = [
       { path: 'devices', name: 'devices', component: () => import('@/views/device/DeviceList.vue'), meta: { roles: ['admin', 'operator'] } },
       { path: 'roads', name: 'roads', component: () => import('@/views/road/RoadList.vue'), meta: { roles: ['admin', 'operator', 'decision'] } },
       { path: 'images', name: 'images', component: () => import('@/views/image/ImageList.vue'), meta: { roles: ['admin', 'operator', 'reviewer', 'decision', 'viewer'] } },
+      { path: 'video-inspections', name: 'video-inspections', component: () => import('@/views/video/VideoInspectionView.vue'), meta: { roles: ['admin', 'operator', 'reviewer', 'decision', 'viewer'] } },
       { path: 'detections', name: 'detections', component: () => import('@/views/detection/DetectionList.vue'), meta: { roles: ['admin', 'operator', 'reviewer', 'decision', 'viewer'] } },
       { path: 'review', name: 'review', component: () => import('@/views/review/ReviewWorkbench.vue'), meta: { roles: ['reviewer'] } },
       { path: 'assessments', name: 'assessments', component: () => import('@/views/assessment/AssessmentList.vue'), meta: { roles: ['admin', 'reviewer', 'decision', 'viewer'] } },
