@@ -1,0 +1,176 @@
+"""Asynchronous video sampling and positive disease-frame persistence."""
+import json
+import tempfile
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
+from pathlib import Path
+from typing import Callable
+
+import cv2
+from sqlalchemy.orm import Session
+
+from app.core.config import get_settings
+from app.db import SessionLocal
+from app.models import Detection, Image, Task, VideoInspectionJob, VideoJobFrame
+from app.services import ai_client
+from app.services.detect_pipeline import save_detections
+from app.services.storage import save_generated_image
+
+settings = get_settings()
+VIDEO_EXECUTOR = ThreadPoolExecutor(max_workers=1, thread_name_prefix="video-inspection")
+
+
+def submit_video_job(job_id: int):
+    return VIDEO_EXECUTOR.submit(process_video_job, job_id)
+
+
+def _video_path(job: VideoInspectionJob) -> Path:
+    root = settings.video_private_path.resolve()
+    path = (root / job.storage_path).resolve()
+    if not path.is_relative_to(root):
+        raise ValueError("视频路径超出私有存储目录")
+    return path
+
+
+def _progress(frame_index: int, total_frames: int, sampled: int) -> int:
+    if total_frames > 0:
+        return min(99, max(1, int((frame_index + 1) / total_frames * 100)))
+    return min(99, max(1, int(sampled / max(1, settings.video_max_sampled_frames) * 100)))
+
+
+def process_video_job(
+    job_id: int,
+    session_factory=SessionLocal,
+    detector: Callable | None = None,
+) -> None:
+    """Process one persisted job. Errors are recorded on the job, never fabricated."""
+    detector = detector or ai_client.detect_image
+    db = session_factory()
+    capture = None
+    try:
+        job = db.get(VideoInspectionJob, job_id)
+        if not job:
+            return
+        task = db.get(Task, job.task_id)
+        if not task:
+            raise RuntimeError("关联巡检任务不存在")
+        job.status = "processing"
+        job.started_at = datetime.now()
+        job.finished_at = None
+        job.error_message = None
+        db.commit()
+
+        capture = cv2.VideoCapture(str(_video_path(job)))
+        if not capture.isOpened():
+            raise RuntimeError("视频无法读取或文件已损坏")
+        fps = float(capture.get(cv2.CAP_PROP_FPS) or 0) or 25.0
+        total_frames = max(0, int(capture.get(cv2.CAP_PROP_FRAME_COUNT) or 0))
+        job.total_frames = total_frames or None
+        interval_frames = max(1, round(fps * float(job.sample_interval_seconds)))
+        frame_index = -1
+        result_ids: list[int] = []
+
+        while job.sampled_frames < settings.video_max_sampled_frames:
+            ok, frame = capture.read()
+            if not ok:
+                break
+            frame_index += 1
+            if frame_index % interval_frames:
+                continue
+            encoded, buffer = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 90])
+            if not encoded:
+                raise RuntimeError(f"第 {frame_index} 帧编码失败")
+            job.sampled_frames += 1
+            job.progress_percent = _progress(frame_index, total_frames, job.sampled_frames)
+            db.commit()
+
+            temp_name = None
+            try:
+                with tempfile.NamedTemporaryFile(
+                    suffix=".jpg", dir=settings.video_private_path, delete=False
+                ) as temp:
+                    temp.write(buffer.tobytes())
+                    temp_name = temp.name
+                raw = detector(temp_name, conf=0.35, iou=0.45)
+            finally:
+                if temp_name:
+                    Path(temp_name).unlink(missing_ok=True)
+            if not raw:
+                continue
+
+            height, width = frame.shape[:2]
+            image = save_generated_image(
+                db, buffer.tobytes(), task.id, task.code, job.uploader_id,
+                f"{Path(job.filename).stem}-frame-{frame_index:06d}.jpg", width, height,
+                {"video_job_id": job.id, "frame_index": frame_index,
+                 "timestamp_ms": int(frame_index / fps * 1000)},
+            )
+            saved = save_detections(db, image, raw)
+            db.add(VideoJobFrame(
+                job_id=job.id, image_id=image.id, frame_index=frame_index,
+                timestamp_ms=int(frame_index / fps * 1000),
+            ))
+            task.image_count = (task.image_count or 0) + 1
+            job.positive_frames += 1
+            job.detection_count += len(saved)
+            result_ids.append(image.id)
+            job.result_image_ids = json.dumps(result_ids)
+            db.commit()
+
+        job.status = "completed"
+        job.progress_percent = 100
+        job.finished_at = datetime.now()
+        job.result_image_ids = json.dumps(result_ids)
+        db.commit()
+    except Exception as exc:
+        db.rollback()
+        job = db.get(VideoInspectionJob, job_id)
+        if job:
+            job.status = "failed"
+            job.error_message = str(exc)[:500]
+            job.finished_at = datetime.now()
+            db.commit()
+    finally:
+        if capture is not None:
+            capture.release()
+        db.close()
+
+
+def cleanup_job_results(db: Session, job: VideoInspectionJob) -> None:
+    """Delete every positive frame associated with a job; safe to call repeatedly."""
+    rows = db.query(VideoJobFrame).filter(VideoJobFrame.job_id == job.id).all()
+    task = db.get(Task, job.task_id)
+    removed = 0
+    root = settings.upload_path.resolve()
+    for row in rows:
+        image = db.get(Image, row.image_id)
+        if image:
+            db.query(Detection).filter(Detection.image_id == image.id).delete(synchronize_session=False)
+            path = (root / image.storage_path).resolve()
+            if path.is_relative_to(root):
+                path.unlink(missing_ok=True)
+            db.delete(image)
+            removed += 1
+        db.delete(row)
+    if task:
+        task.image_count = max(0, (task.image_count or 0) - removed)
+    job.progress_percent = 0
+    job.sampled_frames = 0
+    job.positive_frames = 0
+    job.detection_count = 0
+    job.result_image_ids = "[]"
+    job.error_message = None
+    job.started_at = None
+    job.finished_at = None
+    db.commit()
+
+
+def recover_interrupted_jobs(db: Session) -> int:
+    jobs = db.query(VideoInspectionJob).filter(VideoInspectionJob.status == "processing").all()
+    for job in jobs:
+        job.status = "failed"
+        job.error_message = "服务重启导致任务中断，请重试"
+        job.finished_at = datetime.now()
+    if jobs:
+        db.commit()
+    return len(jobs)

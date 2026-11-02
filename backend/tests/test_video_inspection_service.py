@@ -1,0 +1,162 @@
+import json
+from pathlib import Path
+from types import SimpleNamespace
+
+import cv2
+import numpy as np
+from sqlalchemy import create_engine, event
+from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import StaticPool
+
+from app.db import Base
+from app.models import Detection, Image, Task, VideoInspectionJob, VideoJobFrame
+from app.services import video_inspection
+
+
+def make_session():
+    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    Base.metadata.create_all(engine)
+    Session = sessionmaker(bind=engine, expire_on_commit=False)
+    sequence = {"value": 100}
+
+    @event.listens_for(Session, "before_flush")
+    def assign_sqlite_bigint_ids(session, _ctx, _instances):
+        for obj in session.new:
+            if hasattr(obj, "id") and getattr(obj, "id", None) is None:
+                sequence["value"] += 1
+                obj.id = sequence["value"]
+
+    return Session
+
+
+def make_video(path: Path, frames=6, fps=2.0):
+    writer = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*"MJPG"), fps, (48, 32))
+    assert writer.isOpened()
+    for i in range(frames):
+        writer.write(np.full((32, 48, 3), 20 + i * 20, dtype=np.uint8))
+    writer.release()
+
+
+def seed_job(Session, private_root: Path, filename="flight.avi"):
+    make_video(private_root / filename)
+    with Session() as db:
+        task = Task(id=1, code="TASK-001", name="真实飞行测试", status="running", image_count=0)
+        job = VideoInspectionJob(
+            id=2, task_id=1, uploader_id=None, filename=filename, storage_path=filename,
+            video_format="AVI", size_bytes=(private_root / filename).stat().st_size,
+            checksum="video-sha", status="queued", progress_percent=0,
+            sample_interval_seconds=1.0,
+        )
+        db.add_all([task, job]); db.commit()
+    return job.id
+
+
+def configure(monkeypatch, tmp_path):
+    private = tmp_path / "private"; public = tmp_path / "public"
+    private.mkdir(); public.mkdir()
+    monkeypatch.setattr(video_inspection, "settings", SimpleNamespace(
+        video_private_path=private, upload_path=public, video_max_sampled_frames=10,
+    ))
+    return private, public
+
+
+def raw_detection():
+    return [{"cls": "surface_damage", "conf": 0.91, "bbox": [0.1, 0.2, 0.3, 0.2]}]
+
+
+def test_process_video_persists_only_positive_sampled_frames(tmp_path, monkeypatch):
+    private, _public = configure(monkeypatch, tmp_path)
+    Session = make_session(); job_id = seed_job(Session, private)
+    calls = {"count": 0}
+
+    def detector(_path, **_kwargs):
+        calls["count"] += 1
+        return raw_detection() if calls["count"] in {1, 3} else []
+
+    video_inspection.process_video_job(job_id, session_factory=Session, detector=detector)
+
+    with Session() as db:
+        job = db.get(VideoInspectionJob, job_id); task = db.get(Task, 1)
+        assert (job.status, job.progress_percent, job.sampled_frames) == ("completed", 100, 3)
+        assert (job.positive_frames, job.detection_count) == (2, 2)
+        assert len(json.loads(job.result_image_ids)) == 2
+        assert db.query(Image).count() == 2
+        assert db.query(Detection).count() == 2
+        assert db.query(VideoJobFrame).count() == 2
+        assert task.image_count == 2
+
+
+def test_process_video_completes_truthfully_when_no_disease_is_detected(tmp_path, monkeypatch):
+    private, _public = configure(monkeypatch, tmp_path)
+    Session = make_session(); job_id = seed_job(Session, private)
+
+    video_inspection.process_video_job(job_id, session_factory=Session, detector=lambda *_a, **_k: [])
+
+    with Session() as db:
+        job = db.get(VideoInspectionJob, job_id)
+        assert job.status == "completed"
+        assert job.positive_frames == 0
+        assert job.detection_count == 0
+        assert db.query(Image).count() == 0
+
+
+def test_model_failure_marks_job_failed_but_keeps_prior_positive_frame(tmp_path, monkeypatch):
+    private, _public = configure(monkeypatch, tmp_path)
+    Session = make_session(); job_id = seed_job(Session, private)
+    calls = {"count": 0}
+
+    def detector(_path, **_kwargs):
+        calls["count"] += 1
+        if calls["count"] == 2:
+            raise RuntimeError("model offline")
+        return raw_detection()
+
+    video_inspection.process_video_job(job_id, session_factory=Session, detector=detector)
+
+    with Session() as db:
+        job = db.get(VideoInspectionJob, job_id)
+        assert job.status == "failed"
+        assert "model offline" in job.error_message
+        assert db.query(Image).count() == 1
+        assert db.query(VideoJobFrame).count() == 1
+
+
+def test_corrupt_video_fails_without_creating_images(tmp_path, monkeypatch):
+    private, _public = configure(monkeypatch, tmp_path)
+    Session = make_session()
+    (private / "broken.mp4").write_bytes(b"not a video")
+    with Session() as db:
+        db.add(Task(id=1, code="TASK-001", name="损坏视频", status="running", image_count=0))
+        db.add(VideoInspectionJob(id=2, task_id=1, filename="broken.mp4", storage_path="broken.mp4",
+            video_format="MP4", size_bytes=11, checksum="broken", status="queued",
+            progress_percent=0, sample_interval_seconds=2.0)); db.commit()
+
+    video_inspection.process_video_job(2, session_factory=Session, detector=lambda *_a, **_k: raw_detection())
+
+    with Session() as db:
+        assert db.get(VideoInspectionJob, 2).status == "failed"
+        assert db.query(Image).count() == 0
+
+
+def test_cleanup_is_idempotent_and_recover_marks_interrupted_jobs(tmp_path, monkeypatch):
+    private, public = configure(monkeypatch, tmp_path)
+    Session = make_session(); job_id = seed_job(Session, private)
+    video_inspection.process_video_job(job_id, session_factory=Session, detector=lambda *_a, **_k: raw_detection())
+
+    with Session() as db:
+        job = db.get(VideoInspectionJob, job_id)
+        image_paths = [public / image.storage_path for image in db.query(Image).all()]
+        video_inspection.cleanup_job_results(db, job)
+        video_inspection.cleanup_job_results(db, job)
+        job.status = "processing"; db.commit()
+        assert video_inspection.recover_interrupted_jobs(db) == 1
+        assert job.status == "failed"
+        assert job.positive_frames == 0
+        assert db.get(Task, 1).image_count == 0
+        assert db.query(Image).count() == 0
+        assert db.query(Detection).count() == 0
+        assert all(not path.exists() for path in image_paths)
+
+
+def test_video_executor_is_single_worker_to_protect_model_service():
+    assert video_inspection.VIDEO_EXECUTOR._max_workers == 1
