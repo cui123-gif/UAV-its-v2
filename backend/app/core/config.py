@@ -25,6 +25,11 @@ class Settings(BaseSettings):
     jwt_refresh_expire_days: int = 7
 
     ai_service_url: str = "http://127.0.0.1:8000"
+    llm_enabled: bool = False
+    llm_base_url: str = "https://api.deepseek.com/v1"
+    llm_api_key: str = ""
+    llm_model: str = "deepseek-chat"
+    llm_timeout_seconds: float = 40.0
 
     upload_dir: str = "uploads"
     image_max_mb: int = 50
@@ -52,6 +57,10 @@ class Settings(BaseSettings):
             "viewer": self.demo_viewer_password,
         }
         return {role: password for role, password in values.items() if password}
+
+    @property
+    def llm_configured(self) -> bool:
+        return self.llm_enabled and bool(self.llm_api_key.strip() and self.llm_base_url.strip())
 
     @property
     def upload_path(self) -> Path:

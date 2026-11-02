@@ -6,7 +6,7 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from app.api import (
-    assessments, auth, base, dashboard, detections, images, meta, orders,
+    ai, assessments, auth, base, dashboard, detections, images, meta, orders,
     report, reviews, system, tasks, users, video_inspections,
 )
 from app.core.config import get_settings
@@ -53,7 +53,7 @@ def health():
     }
 
 
-for r in (auth.router, users.router, meta.router, dashboard.router,
+for r in (auth.router, users.router, meta.router, dashboard.router, ai.router,
           base.router, tasks.router, images.router, detections.router,
           reviews.router, assessments.router, orders.router,
           system.router, report.router, video_inspections.router):

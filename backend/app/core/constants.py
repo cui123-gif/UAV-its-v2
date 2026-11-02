@@ -28,6 +28,7 @@ PERMS = {
     "order:manage": ["decision"],                # 工单创建/审批/关闭
     "order:progress": ["admin", "operator"],    # 工单进度回填
     "report:export": ["decision"],
+    "ai:report": ["admin", "reviewer", "decision"],
 }
 
 # 角色 -> 权限点集合（由 PERMS 反推，避免两处维护）
