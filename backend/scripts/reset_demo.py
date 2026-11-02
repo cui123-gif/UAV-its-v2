@@ -11,7 +11,6 @@
     .venv/Scripts/python.exe scripts/reset_demo.py --purge-users  # 额外删除演示账号以外的账号
 """
 import os
-import secrets
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -19,6 +18,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from sqlalchemy import text
 
 from app.core.security import hash_password
+from app.core.config import get_settings
 from app.core.demo_accounts import DEMO_ACCOUNTS
 from app.db import SessionLocal
 from app.models import RefreshToken, User
@@ -28,6 +28,23 @@ BUSINESS_TABLES = [
     "images", "tasks", "flight_routes", "devices", "roads",
     "model_versions", "audit_logs", "refresh_tokens",
 ]
+
+
+def configured_demo_passwords() -> dict[str, str]:
+    passwords = get_settings().demo_passwords
+    missing = [role for role in DEMO_ACCOUNTS if not passwords.get(role)]
+    if missing:
+        raise SystemExit("缺少演示账号密码配置: " + ", ".join(missing))
+    if len(set(passwords.values())) != len(passwords):
+        raise SystemExit("五个演示账号必须使用不同密码")
+    weak = [role for role, password in passwords.items()
+            if len(password) < 12 or not any(c.isupper() for c in password)
+            or not any(c.islower() for c in password)
+            or not any(c.isdigit() for c in password)
+            or password.isalnum()]
+    if weak:
+        raise SystemExit("演示账号密码需至少 12 位并包含大小写、数字和符号: " + ", ".join(weak))
+    return passwords
 
 def main():
     with_accounts = "--accounts" in sys.argv
@@ -51,19 +68,20 @@ def main():
         print("已清空业务数据：", ", ".join(BUSINESS_TABLES))
 
         if with_accounts:
+            passwords = configured_demo_passwords()
             for role, account in DEMO_ACCOUNTS.items():
                 username, real_name = account["username"], account["real_name"]
                 u = db.query(User).filter(User.username == username).first()
                 if not u:
                     u = User(username=username, role=role, status="active")
                     db.add(u)
-                    u.password_hash = hash_password(secrets.token_urlsafe(32))
+                u.password_hash = hash_password(passwords[role])
                 u.real_name = real_name
                 u.role = role
                 u.status = "active"
                 u.must_change_password = False
             db.commit()
-            print("已就绪独立演示账号（仅通过快捷角色入口登录，不公开密码）：")
+            print("已就绪独立演示账号（支持密码登录与开发环境快捷入口）：")
             for role, account in DEMO_ACCOUNTS.items():
                 print(f"  {role:<9} {account['username']}")
         else:

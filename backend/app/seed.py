@@ -26,8 +26,10 @@ DEFAULT_PARAMS = {
 }
 
 
-def seed_demo_accounts(db: Session, accounts: dict = DEMO_ACCOUNTS) -> None:
+def seed_demo_accounts(db: Session, accounts: dict = DEMO_ACCOUNTS,
+                       passwords: dict[str, str] | None = None) -> None:
     """Create missing demo identities; never resurrect or reauthorize existing accounts."""
+    passwords = settings.demo_passwords if passwords is None else passwords
     changed = False
     for role, account in accounts.items():
         user = db.scalar(select(User).where(User.username == account["username"]))
@@ -35,7 +37,7 @@ def seed_demo_accounts(db: Session, accounts: dict = DEMO_ACCOUNTS) -> None:
             continue
         db.add(User(
             username=account["username"],
-            password_hash=hash_password(secrets.token_urlsafe(32)),
+            password_hash=hash_password(passwords.get(role) or secrets.token_urlsafe(32)),
             real_name=account["real_name"], role=role, status="active",
             must_change_password=False,
         ))
@@ -69,4 +71,4 @@ def seed(db: Session) -> None:
 
     # 3) 演示账号只在显式开启的本机/内网环境创建。密码不可预测且不对外暴露。
     if settings.demo_login_available:
-        seed_demo_accounts(db)
+        seed_demo_accounts(db, passwords=settings.demo_passwords)

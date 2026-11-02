@@ -6,7 +6,7 @@ from starlette.requests import Request
 
 from app.api import auth
 from app.core.config import Settings
-from app.schemas.auth import DemoLoginIn
+from app.schemas.auth import DemoLoginIn, LoginIn
 
 
 def make_request():
@@ -96,3 +96,47 @@ def test_demo_login_is_hidden_when_capability_disabled(monkeypatch):
         auth.demo_login(DemoLoginIn(role="viewer"), make_request(), FakeDb(None))
 
     assert exc.value.status_code == 404
+
+
+def test_settings_exposes_distinct_role_passwords_without_defaults():
+    empty = Settings(_env_file=None)
+    assert empty.demo_passwords == {}
+
+    configured = Settings(
+        demo_admin_password="Admin#2026!alpha",
+        demo_operator_password="Operator#2026!beta",
+        demo_reviewer_password="Reviewer#2026!gamma",
+        demo_decision_password="Decision#2026!delta",
+        demo_viewer_password="Viewer#2026!epsilon",
+        _env_file=None,
+    )
+
+    assert configured.demo_passwords == {
+        "admin": "Admin#2026!alpha",
+        "operator": "Operator#2026!beta",
+        "reviewer": "Reviewer#2026!gamma",
+        "decision": "Decision#2026!delta",
+        "viewer": "Viewer#2026!epsilon",
+    }
+
+
+def test_demo_account_can_use_password_login_and_keep_multiple_sessions(monkeypatch):
+    user = SimpleNamespace(id=22, username="operator01", role="operator", status="active",
+                           must_change_password=False, last_login_at=None, password_hash="hash")
+    db = FakeDb(user)
+    monkeypatch.setattr(auth, "settings", SimpleNamespace(
+        jwt_access_expire_min=120, jwt_refresh_expire_days=7,
+    ))
+    monkeypatch.setattr(auth, "verify_password", lambda password, _hash: password == "Operator#2026!beta")
+    monkeypatch.setattr(auth, "create_access_token", lambda *_args: "access")
+    refreshes = iter(("refresh-one", "refresh-two"))
+    monkeypatch.setattr(auth, "new_refresh_token", lambda: next(refreshes))
+    monkeypatch.setattr(auth, "sha256_hex", lambda value: f"hashed:{value}")
+    monkeypatch.setattr(auth, "write_audit", lambda *_args, **_kwargs: None)
+
+    first = auth.login(LoginIn(username="operator01", password="Operator#2026!beta"), make_request(), db)
+    second = auth.login(LoginIn(username="operator01", password="Operator#2026!beta"), make_request(), db)
+
+    assert first.refresh_token == "refresh-one"
+    assert second.refresh_token == "refresh-two"
+    assert [token.token_hash for token in db.added] == ["hashed:refresh-one", "hashed:refresh-two"]

@@ -1,5 +1,6 @@
 from types import SimpleNamespace
 
+from app import seed
 from app.seed import seed_demo_accounts
 
 
@@ -22,3 +23,21 @@ def test_existing_demo_account_is_never_reenabled_or_reauthorized():
     assert existing.must_change_password is True
     assert existing.password_hash == "existing"
     assert db.added == []
+
+
+def test_new_demo_account_uses_configured_password(monkeypatch):
+    db = FakeDb(None)
+    monkeypatch.setattr(seed, "hash_password", lambda value: f"hashed:{value}")
+
+    seed_demo_accounts(
+        db,
+        {"operator": {
+            "username": "operator01", "real_name": "张巡检",
+            "password_setting": "demo_operator_password",
+        }},
+        passwords={"operator": "Operator#2026!beta"},
+    )
+
+    assert len(db.added) == 1
+    assert db.added[0].password_hash == "hashed:Operator#2026!beta"
+    assert db.added[0].must_change_password is False

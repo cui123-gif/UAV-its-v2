@@ -29,10 +29,26 @@ class Settings(BaseSettings):
     upload_dir: str = "uploads"
     image_max_mb: int = 50
     demo_login_enabled: bool = False
+    demo_admin_password: str = ""
+    demo_operator_password: str = ""
+    demo_reviewer_password: str = ""
+    demo_decision_password: str = ""
+    demo_viewer_password: str = ""
 
     @property
     def demo_login_available(self) -> bool:
         return self.app_env.strip().lower() in {"dev", "demo"} and self.demo_login_enabled is True
+
+    @property
+    def demo_passwords(self) -> dict[str, str]:
+        values = {
+            "admin": self.demo_admin_password,
+            "operator": self.demo_operator_password,
+            "reviewer": self.demo_reviewer_password,
+            "decision": self.demo_decision_password,
+            "viewer": self.demo_viewer_password,
+        }
+        return {role: password for role, password in values.items() if password}
 
     @property
     def upload_path(self) -> Path:
