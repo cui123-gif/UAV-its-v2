@@ -53,11 +53,14 @@ class Detection(Base, IdMixin, TimeMixin):
 
     def to_dict(self, image: "object | None" = None) -> dict:
         from app.models.task import Image  # 局部导入避免循环
+        from app.core.constants import CATEGORIES
         img = image if isinstance(image, Image) else None
+        cls_name = next((item["name"] for item in CATEGORIES.values() if item["cls"] == self.cls), self.cls)
         return {
             "id": self.id, "image_id": self.image_id, "task_id": self.task_id,
             "model_version_id": self.model_version_id, "category": self.category,
-            "cls": self.cls, "conf": float(self.conf) if self.conf is not None else None,
+            "cls": self.cls, "cls_name": cls_name,
+            "conf": float(self.conf) if self.conf is not None else None,
             "bbox": [float(self.bbox_x or 0), float(self.bbox_y or 0),
                      float(self.bbox_w or 0), float(self.bbox_h or 0)],
             "bbox_abs": self.bbox_abs(img.width, img.height) if img else None,

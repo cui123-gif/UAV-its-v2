@@ -13,6 +13,7 @@ import time
 import numpy as np
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
+from inference import CLASSES as ROAD_CLASSES, UnsupportedOutputLayout, decode_yolo_output, letterbox
 
 MODEL_PATH = os.environ.get(
     "MODEL_PATH", os.path.join(os.path.dirname(__file__), "..", "weights", "uav_its.onnx")
@@ -22,10 +23,7 @@ CONF_THRESHOLD = float(os.environ.get("CONF_THRESHOLD", "0.35"))
 IOU_THRESHOLD = float(os.environ.get("IOU_THRESHOLD", "0.45"))
 
 # 与后端 app/core/constants.py 的 CATEGORIES 保持一致
-DEFAULT_CLASSES = [
-    "rock", "fallen_tree", "deposit", "water",
-    "ice_snow", "surface_damage", "slope_disease", "tunnel_disease",
-]
+DEFAULT_CLASSES = ROAD_CLASSES
 CLASSES = json.loads(os.environ["CLASSES_JSON"]) if os.environ.get("CLASSES_JSON") \
     else DEFAULT_CLASSES
 
@@ -60,6 +58,8 @@ def load_model() -> None:
             "size_mb": round(os.path.getsize(path) / 1024 / 1024, 1),
             "input": sess.get_inputs()[0].name,
             "input_shape": list(sess.get_inputs()[0].shape),
+            "source": "VivekVagale/road-hazard YOLO11n RDD2022 India",
+            "license": "MIT",
         }
         _load_error = None
     except Exception as e:  # 依赖缺失 / 权重损坏
@@ -76,6 +76,9 @@ def health():
         "version": "2.0.0",
         "model_loaded": _session is not None,
         "model": _model_info,
+        "model_source": "https://github.com/VivekVagale/road-hazard",
+        "model_license": "MIT",
+        "output_layout": "[1, 8, 8400]",
         "load_error": _load_error,
         "classes": CLASSES,
         "input_size": INPUT_SIZE,
@@ -107,44 +110,15 @@ async def detect(file: UploadFile = File(...), conf: float = Form(CONF_THRESHOLD
     if frame is None:
         raise HTTPException(400, "图片解码失败，请确认文件为有效 JPEG/TIFF 影像")
 
-    H, W = frame.shape[:2]
     t0 = time.time()
-    inp = cv2.dnn.blobFromImage(frame, 1 / 255.0, (INPUT_SIZE, INPUT_SIZE), swapRB=True)
+    inp, meta = letterbox(frame, INPUT_SIZE)
     outputs = _session.run(None, {_model_info["input"]: inp})  # type: ignore[index]
     elapsed = round((time.time() - t0) * 1000, 1)
-
-    preds = np.array(outputs[0])[0]  # 兼容 [1,N,84] 与 [N,84]
-    if preds.ndim == 3:
-        preds = preds[0]
-
-    boxes, scores, labels = [], [], []
-    for p in preds:
-        if len(p) < 6:
-            continue
-        cls_scores = p[4:]
-        score = float(np.max(cls_scores))
-        if score < conf:
-            continue
-        label = int(np.argmax(cls_scores))
-        cx, cy, w, h = p[0] * W, p[1] * H, p[2] * W, p[3] * H
-        boxes.append([cx - w / 2, cy - h / 2, w, h])
-        scores.append(score)
-        labels.append(label)
-
-    dets = []
-    for i in _nms(boxes, scores, iou):
-        x, y, w, h = boxes[i]
-        cls = CLASSES[labels[i]] if labels[i] < len(CLASSES) else f"class_{labels[i]}"
-        dets.append({
-            "cls": cls,
-            "category": CATEGORY_OF.get(cls),
-            "conf": round(float(scores[i]), 4),
-            "bbox": [round(float(x) / W, 4), round(float(y) / H, 4),
-                     round(float(w) / W, 4), round(float(h) / H, 4)],
-            "area": round(float(w) * float(h) / (W * H), 4),
-        })
-
-    return {"width": W, "height": H, "elapsed_ms": elapsed, "detections": dets}
+    try:
+        dets = decode_yolo_output(outputs[0], meta, CLASSES, conf, iou)
+    except UnsupportedOutputLayout as exc:
+        raise HTTPException(503, str(exc)) from exc
+    return {"width": meta.width, "height": meta.height, "elapsed_ms": elapsed, "detections": dets}
 
 
 def _nms(boxes, scores, iou_thr):

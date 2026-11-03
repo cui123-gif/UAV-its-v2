@@ -1,5 +1,7 @@
 <template>
-  <article class="video-job-card" :class="`is-${job.status}`" @click="$emit('select', job)">
+  <article class="video-job-card" :class="`is-${job.status}`" role="button" tabindex="0"
+           :aria-label="`查看视频检测任务 ${job.filename}`" @click="$emit('select', job)"
+           @keydown.enter.prevent="$emit('select', job)" @keydown.space.prevent="$emit('select', job)">
     <div class="video-job-card__head">
       <span><i />{{ statusText }}</span><time>#{{ job.id }}</time>
     </div>

@@ -14,6 +14,8 @@ settings = get_settings()
 CLS_TO_KB = {
     "rock": "rock", "fallen_tree": "obstacle", "deposit": "slope",
     "water": "water", "ice_snow": "ice", "surface_damage": "damage",
+    "longitudinal_crack": "damage", "transverse_crack": "damage",
+    "alligator_crack": "damage", "pothole": "damage",
     "slope_disease": "slope", "tunnel_disease": "tunnel",
 }
 

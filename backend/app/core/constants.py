@@ -45,6 +45,10 @@ CATEGORIES = {
     "B01": {"cls": "water", "name": "积水", "category": "B", "category_name": "路面状态"},
     "B02": {"cls": "ice_snow", "name": "结冰积雪", "category": "B", "category_name": "路面状态"},
     "B03": {"cls": "surface_damage", "name": "路面损坏", "category": "B", "category_name": "路面状态"},
+    "B04": {"cls": "longitudinal_crack", "name": "纵向裂缝", "category": "B", "category_name": "路面状态"},
+    "B05": {"cls": "transverse_crack", "name": "横向裂缝", "category": "B", "category_name": "路面状态"},
+    "B06": {"cls": "alligator_crack", "name": "网裂", "category": "B", "category_name": "路面状态"},
+    "B07": {"cls": "pothole", "name": "坑槽", "category": "B", "category_name": "路面状态"},
     "C01": {"cls": "slope_disease", "name": "边坡病害", "category": "C", "category_name": "边坡与隧道"},
     "C02": {"cls": "tunnel_disease", "name": "隧道病害", "category": "C", "category_name": "边坡与隧道"},
 }
@@ -53,6 +57,8 @@ CATEGORIES = {
 CLS_BASE_LEVEL = {
     "rock": 4, "fallen_tree": 3, "deposit": 4,
     "water": 3, "ice_snow": 3, "surface_damage": 2,
+    "longitudinal_crack": 2, "transverse_crack": 2,
+    "alligator_crack": 3, "pothole": 3,
     "slope_disease": 3, "tunnel_disease": 2,
 }
 

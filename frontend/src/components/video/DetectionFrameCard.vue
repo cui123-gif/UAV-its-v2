@@ -4,7 +4,7 @@
       <img :src="result.image.url" :alt="result.image.filename" />
       <button v-for="item in result.detections" :key="item.id" class="frame-detection-box"
               :style="boxStyle(item)" @click="router.push('/detections')">
-        <span>{{ item.cls }} · {{ Math.round((item.conf || 0) * 100) }}%</span>
+        <span>{{ item.cls_name || item.cls }} · {{ Math.round((item.conf || 0) * 100) }}%</span>
       </button>
     </div>
     <div class="frame-meta"><span>帧 {{ result.frame_index }} · {{ timeText }}</span><b>{{ result.detections.length }} 处病害</b></div>
