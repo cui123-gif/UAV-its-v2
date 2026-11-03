@@ -25,18 +25,52 @@ class Settings(BaseSettings):
     jwt_refresh_expire_days: int = 7
 
     ai_service_url: str = "http://127.0.0.1:8000"
+    llm_enabled: bool = False
+    llm_base_url: str = "https://api.deepseek.com/v1"
+    llm_api_key: str = ""
+    llm_model: str = "deepseek-chat"
+    llm_timeout_seconds: float = 40.0
 
     upload_dir: str = "uploads"
     image_max_mb: int = 50
+    video_max_mb: int = 1024
+    video_private_dir: str = "private_uploads"
+    video_max_sampled_frames: int = 900
     demo_login_enabled: bool = False
+    demo_admin_password: str = ""
+    demo_operator_password: str = ""
+    demo_reviewer_password: str = ""
+    demo_decision_password: str = ""
+    demo_viewer_password: str = ""
 
     @property
     def demo_login_available(self) -> bool:
         return self.app_env.strip().lower() in {"dev", "demo"} and self.demo_login_enabled is True
 
     @property
+    def demo_passwords(self) -> dict[str, str]:
+        values = {
+            "admin": self.demo_admin_password,
+            "operator": self.demo_operator_password,
+            "reviewer": self.demo_reviewer_password,
+            "decision": self.demo_decision_password,
+            "viewer": self.demo_viewer_password,
+        }
+        return {role: password for role, password in values.items() if password}
+
+    @property
+    def llm_configured(self) -> bool:
+        return self.llm_enabled and bool(self.llm_api_key.strip() and self.llm_base_url.strip())
+
+    @property
     def upload_path(self) -> Path:
         p = BASE_DIR / self.upload_dir
+        p.mkdir(parents=True, exist_ok=True)
+        return p
+
+    @property
+    def video_private_path(self) -> Path:
+        p = BASE_DIR / self.video_private_dir
         p.mkdir(parents=True, exist_ok=True)
         return p
 

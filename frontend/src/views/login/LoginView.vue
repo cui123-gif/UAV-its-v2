@@ -13,18 +13,25 @@
       <div class="flight-readout"><strong>场景演示 · 非实时飞控数据</strong><span>ALT <b>86 M</b></span><span>SPD <b>12.4 M/S</b></span><span>GPS <b>RTK FIX</b></span><span>LINK <b>98%</b></span></div>
     </section>
     <section class="login-console"><div class="login-console__inner">
-      <header><span>SECURE ACCESS</span><h2>欢迎进入巡检平台</h2><p>请选择演示角色一键进入，或使用正式账号登录</p></header>
-      <div v-if="auth.demoLoginEnabled" class="role-login-grid" aria-label="演示角色快捷登录">
-        <button v-for="role in ROLE_PRESENTATIONS" :key="role.key" class="role-login-card" :style="{ '--role-accent': role.accent }" :disabled="!!demoLoading" @click="onDemoLogin(role)">
+      <header><span>ENTERPRISE SECURE ACCESS</span><h2>企业安全接入</h2><p>选择岗位账号后输入独立密码，支持多终端并行会话</p></header>
+      <div class="role-login-grid" aria-label="企业角色账号选择">
+        <article v-for="role in ROLE_PRESENTATIONS" :key="role.key" class="role-login-card" :style="{ '--role-accent': role.accent }">
           <span class="role-login-card__icon"><el-icon><component :is="role.icon" /></el-icon></span>
-          <span><b>{{ role.name }}</b><small>{{ role.short }}</small></span><i v-if="demoLoading === role.key" class="role-spinner" /><i v-else>→</i><em>{{ role.desc }}</em>
-        </button>
+          <span><b>{{ role.name }}</b><small>{{ role.username }} · {{ role.short }}</small></span>
+          <button class="role-login-card__use" type="button" @click="onSelectRole(role)">使用此账号</button>
+          <em>{{ role.desc }}</em>
+          <button v-if="auth.demoLoginEnabled" class="role-login-card__demo" type="button"
+                  :disabled="!!demoLoading" @click="onDemoLogin(role)">
+            <i v-if="demoLoading === role.key" class="role-spinner" />
+            <span v-else>一键演示 →</span>
+          </button>
+        </article>
       </div>
-      <div v-else class="demo-disabled"><el-icon><Lock /></el-icon><span>演示快捷入口未启用，请使用正式账号登录</span></div>
+      <div v-if="!auth.demoLoginEnabled" class="demo-disabled"><el-icon><Lock /></el-icon><span>生产安全模式：请使用岗位账号和独立密码登录</span></div>
       <div class="login-divider"><span>正式账号登录</span></div>
       <el-form ref="formRef" :model="form" :rules="rules" size="large" @keyup.enter="onLogin">
         <el-form-item prop="username"><el-input v-model="form.username" placeholder="用户名" :prefix-icon="User" /></el-form-item>
-        <el-form-item prop="password"><el-input v-model="form.password" type="password" show-password placeholder="密码" :prefix-icon="Lock" /></el-form-item>
+        <el-form-item prop="password"><el-input ref="passwordRef" v-model="form.password" type="password" show-password placeholder="密码" :prefix-icon="Lock" /></el-form-item>
         <el-button class="login-submit" :loading="loading" @click="onLogin">安全登录 <span>→</span></el-button>
       </el-form>
       <footer><span><i /> API 服务安全连接</span><b>UAV-ITS v2.0</b></footer>
@@ -33,17 +40,18 @@
 </template>
 
 <script setup>
-import { onMounted, reactive, ref } from 'vue'
+import { nextTick, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { Lock, User } from '@element-plus/icons-vue'
 import { useAuthStore } from '@/stores/auth'
 import { ROLE_PRESENTATIONS } from '@/config/roles'
 import aerialImage from '@/assets/images/uav-road-aerial.jpg'
-const router = useRouter(); const auth = useAuthStore(); const formRef = ref(); const loading = ref(false); const demoLoading = ref('')
+const router = useRouter(); const auth = useAuthStore(); const formRef = ref(); const passwordRef = ref(); const loading = ref(false); const demoLoading = ref('')
 const form = reactive({ username: '', password: '' })
 const rules = { username: [{ required: true, message: '请输入用户名', trigger: 'blur' }], password: [{ required: true, message: '请输入密码', trigger: 'blur' }] }
 async function enter(user) { ElMessage.success(`欢迎，${user.real_name || user.username}`); await router.replace('/home') }
+async function onSelectRole(role) { form.username = role.username; form.password = ''; await nextTick(); passwordRef.value?.focus?.() }
 async function onDemoLogin(role) { demoLoading.value = role.key; try { await enter(await auth.demoLogin(role.key)) } finally { demoLoading.value = '' } }
 async function onLogin() { await formRef.value.validate(async (ok) => { if (!ok) return; loading.value = true; try { await enter(await auth.login(form.username, form.password)) } finally { loading.value = false } }) }
 onMounted(async () => { if (auth.isLogin) return router.replace('/home'); await auth.loadCapabilities() })

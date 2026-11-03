@@ -3,6 +3,7 @@
 约定：库内只保存相对路径（相对 uploads 目录），绝对磁盘位置由 upload_path 拼出。
 """
 import hashlib
+import json
 import uuid
 from datetime import datetime
 from pathlib import Path
@@ -85,3 +86,32 @@ def delete_upload(db: Session, image: Image) -> None:
         abs_path.unlink()
     db.delete(image)
     db.commit()
+
+
+def save_generated_image(
+    db: Session,
+    data: bytes,
+    task_id: int,
+    task_code: str,
+    uploader_id: int | None,
+    filename: str,
+    width: int,
+    height: int,
+    meta: dict | None = None,
+) -> Image:
+    """Persist a server-generated JPEG frame through the existing image model."""
+    checksum = hashlib.sha256(data).hexdigest()
+    rel_dir = f"{task_code}/video-frames"
+    abs_dir = settings.upload_path / rel_dir
+    abs_dir.mkdir(parents=True, exist_ok=True)
+    rel_path = f"{rel_dir}/{uuid.uuid4().hex}.jpg"
+    (settings.upload_path / rel_path).write_bytes(data)
+    image = Image(
+        task_id=task_id, filename=filename, storage_path=rel_path, format="JPEG",
+        size_bytes=len(data), width=width, height=height, checksum=checksum,
+        detect_status="detecting", uploader_id=uploader_id,
+        meta_raw=json.dumps(meta or {}, ensure_ascii=False),
+    )
+    db.add(image)
+    db.flush()
+    return image

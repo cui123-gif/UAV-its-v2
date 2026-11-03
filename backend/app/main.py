@@ -6,12 +6,13 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from app.api import (
-    assessments, auth, base, dashboard, detections, images, meta, orders,
-    report, reviews, system, tasks, users,
+    ai, assessments, auth, base, dashboard, detections, images, meta, orders,
+    report, reviews, system, tasks, users, video_inspections,
 )
 from app.core.config import get_settings
 from app.db import Base, SessionLocal, engine
 from app.seed import seed
+from app.services.video_inspection import recover_interrupted_jobs
 
 settings = get_settings()
 
@@ -23,6 +24,7 @@ async def lifespan(app: FastAPI):
     db = SessionLocal()
     try:
         seed(db)
+        recover_interrupted_jobs(db)
     finally:
         db.close()
     yield
@@ -51,10 +53,10 @@ def health():
     }
 
 
-for r in (auth.router, users.router, meta.router, dashboard.router,
+for r in (auth.router, users.router, meta.router, dashboard.router, ai.router,
           base.router, tasks.router, images.router, detections.router,
           reviews.router, assessments.router, orders.router,
-          system.router, report.router):
+          system.router, report.router, video_inspections.router):
     app.include_router(r, prefix="/api")
 
 app.mount("/uploads", StaticFiles(directory=str(settings.upload_path)), name="uploads")

@@ -75,3 +75,19 @@ export const dashboardApi = {
   stats: () => request.get('/dashboard/stats'),
   todos: () => request.get('/dashboard/todos'),
 }
+
+export const videoInspectionsApi = {
+  list: (params) => request.get('/video-inspections', { params }),
+  get: (id) => request.get(`/video-inspections/${id}`),
+  upload: (formData, onUploadProgress) => request.post('/video-inspections', formData, {
+    headers: { 'Content-Type': 'multipart/form-data' }, onUploadProgress,
+    timeout: 30 * 60 * 1000,
+  }),
+  retry: (id) => request.post(`/video-inspections/${id}/retry`),
+}
+
+export const aiApi = {
+  status: () => request.get('/ai/status', { timeout: 40000 }),
+  chat: (data) => request.post('/ai/chat', data, { timeout: 40000 }),
+  report: (data) => request.post('/ai/report', data, { timeout: 40000 }),
+}

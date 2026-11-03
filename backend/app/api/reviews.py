@@ -8,6 +8,7 @@ from app.core.deps import get_current_user, require_perm
 from app.db import get_db
 from app.models import Detection, Image, Review
 from app.services.audit import write_audit
+from app.services.video_inspection import ProtectedVideoResultsError, lock_detection_for_downstream
 
 router = APIRouter(prefix="/reviews", tags=["复核"])
 
@@ -34,7 +35,10 @@ def list_reviews(detection_id: int | None = None, db: Session = Depends(get_db),
 @router.post("")
 def create_review(body: ReviewIn, request: Request, db: Session = Depends(get_db),
                   user=Depends(require_perm("review:write"))):
-    d = db.get(Detection, body.detection_id)
+    try:
+        d = lock_detection_for_downstream(db, body.detection_id)
+    except ProtectedVideoResultsError as exc:
+        raise HTTPException(409, str(exc)) from exc
     if not d:
         raise HTTPException(404, "检测结果不存在")
     if body.action not in ("confirm", "modify", "reject", "false_positive"):

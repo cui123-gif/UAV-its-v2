@@ -45,10 +45,19 @@
       <div class="cockpit-center">
         <AerialInspectionScene v-model:playing="playing" v-model:show-detections="showDetections"
           scene-mode="demo" :telemetry="telemetry" :route-points="routePoints" :detections="demoDetections"
-          @select-detection="selected = $event" />
+          @select-detection="selected = $event" @open-inspection="$router.push('/video-inspections')" />
         <div class="scene-caption">
           <span><i class="online-dot" /> 图传链路稳定</span><span>GPS RTK FIX</span><span>航线进度 68%</span>
           <b v-if="selected">目标：{{ selected.label }} · 置信度 {{ Math.round(selected.confidence * 100) }}%</b>
+        </div>
+        <div class="cockpit-chain" aria-label="智能巡检处理链">
+          <button type="button" @click="$router.push('/video-inspections')"><small>01 VIDEO</small><b>飞行视频接入</b><span>上传与任务队列</span></button>
+          <i>→</i>
+          <button type="button" @click="$router.push('/video-inspections')"><small>02 VISION</small><b>病害模型识别</b><span>检测框与关键帧</span></button>
+          <i>→</i>
+          <button type="button" @click="openAssistant"><small>03 COPILOT</small><b>小路 AI 研判</b><span>待连接企业模型</span></button>
+          <i>→</i>
+          <button type="button" @click="$router.push('/orders')"><small>04 CLOSED LOOP</small><b>病害处置闭环</b><span>复核、派单与归档</span></button>
         </div>
       </div>
 
@@ -126,6 +135,7 @@ async function load() {
   loading.value = false
 }
 function onVisibility() { if (!document.hidden) load() }
+function openAssistant() { window.dispatchEvent(new CustomEvent('uavits:assistant-open')) }
 onMounted(() => { load(); poller = window.setInterval(() => { if (!document.hidden) load() }, 60000); document.addEventListener('visibilitychange', onVisibility) })
 onBeforeUnmount(() => { window.clearInterval(poller); document.removeEventListener('visibilitychange', onVisibility) })
 </script>

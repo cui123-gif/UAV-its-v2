@@ -10,8 +10,17 @@
       <circle cx="165" cy="570" r="7" /><circle cx="475" cy="360" r="7" /><circle cx="790" cy="112" r="7" />
     </svg>
 
-    <button v-if="showDetections" v-for="item in detections" :key="item.id"
-            class="detection-box" :style="boxStyle(item)" @click="$emit('select-detection', item)">
+    <button type="button" class="drone-control" aria-label="进入无人机视频识别检测"
+            @click.stop="$emit('open-inspection')">
+      <span class="drone-control__halo" aria-hidden="true" />
+      <span class="drone-control__rotor drone-control__rotor--left" aria-hidden="true" />
+      <span class="drone-control__rotor drone-control__rotor--right" aria-hidden="true" />
+      <img :src="droneImage" alt="真实无人机正在道路上空执行巡检" />
+      <span class="drone-control__tag"><b>UAV-07</b><small>点击进入视频识别检测</small></span>
+    </button>
+
+    <button v-if="showDetections" v-for="item in detections" :key="item.id" type="button"
+            class="detection-box" :style="boxStyle(item)" @click.stop="$emit('select-detection', item)">
       <span>{{ item.label }}</span><small>{{ Math.round(item.confidence * 100) }}%</small>
     </button>
 
@@ -46,8 +55,9 @@
 <script setup>
 import { VideoPause, VideoPlay, View } from '@element-plus/icons-vue'
 import aerialImage from '@/assets/images/uav-road-aerial.jpg'
+import droneImage from '@/assets/images/uav-drone-real.jpg'
 
-defineEmits(['update:playing', 'update:showDetections', 'select-detection'])
+defineEmits(['update:playing', 'update:showDetections', 'select-detection', 'open-inspection'])
 defineProps({
   sceneMode: { type: String, default: 'demo' },
   telemetry: { type: Object, required: true },

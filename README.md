@@ -1,7 +1,7 @@
 # UAV-ITS v2 · 无人机交通设施巡检系统（正式版）
 
 > 依据《无人机巡检交通设施巡检系统-软件需求规格说明书》重构的生产可用版本。
-> **无任何模拟/虚拟数据**：空库启动，所有业务数据必须由真实录入或真实 AI 推理产生。
+> 业务库不写入任何模拟检测结果：所有业务数据必须由真实录入或真实 AI 推理产生。首页飞行态势仅用于界面演示，并明确标注“场景演示 · 非实时飞控数据”。
 
 | 项 | 值 |
 | --- | --- |
@@ -36,8 +36,9 @@
 ### 2.1 存什么、存哪儿
 
 ```
-MySQL  uav_its        ← 只存结构化元数据（14 张表）
-本地磁盘 backend/uploads/  ← 只存影像本体（大二进制文件）
+MySQL  uav_its                    ← 只存结构化元数据（17 张表）
+本地磁盘 backend/uploads/        ← 检出关键帧与普通影像
+本地磁盘 backend/private_uploads/ ← 原始飞行视频（不做静态公开挂载）
 ```
 
 **原则：大文件不进数据库。** 库里只存相对路径 + SHA-256，避免数据库膨胀、备份困难。
@@ -72,7 +73,7 @@ CREATE USER IF NOT EXISTS 'uav_its'@'%' IDENTIFIED BY 'uavits_dev_2026';
 GRANT ALL PRIVILEGES ON uav_its.* TO 'uav_its'@'%';
 ```
 
-**14 张表不需要手工建** —— 后端启动时 `Base.metadata.create_all` 自动创建。
+**17 张表不需要手工建** —— 后端启动时 `Base.metadata.create_all` 自动创建。
 （生产环境长期演进建议改用 Alembic 做版本化迁移，代码已按可迁移方式组织。）
 
 | 分类 | 表 |
@@ -80,6 +81,7 @@ GRANT ALL PRIVILEGES ON uav_its.* TO 'uav_its'@'%';
 | 组织与权限 | `users`、`refresh_tokens` |
 | 基础数据 | `roads`、`devices`、`flight_routes` |
 | 巡检业务 | `tasks`、`images`、`detections` |
+| 视频识别 | `video_inspection_jobs`、`video_job_frames` |
 | 复核评估 | `reviews`、`assessments` |
 | 处置 | `work_orders`、`order_events` |
 | 系统 | `model_versions`、`sys_params`、`audit_logs` |
@@ -167,19 +169,23 @@ npm install && npm run dev
 
 首次启动后端自动生成唯一账号 `admin / Admin@uav123`（首次登录强制改密）。
 
-如需启用 5 个角色的一键演示入口（仅限可信本机/内网）：
+如需启用 5 个角色的一键演示入口（仅限可信本机/内网），必须在未跟踪的 `backend/.env` 中为五个账号分别配置唯一强密码：
 
 ```bash
-在 `backend/.env` 设置 `APP_ENV=dev` 与 `DEMO_LOGIN_ENABLED=true`，重启后端即可幂等创建独立演示账号。登录页不会携带或暴露演示密码，点击角色卡后由后端签发真实 JWT。生产环境即使误设开关也不会开放快捷登录。
+设置 `APP_ENV=dev`、`DEMO_LOGIN_ENABLED=true` 与 `DEMO_*_PASSWORD` 五项，然后运行：
+
+backend/.venv/Scripts/python.exe backend/scripts/reset_demo.py --accounts
+
+登录页的“使用此账号”只填充唯一用户名，密码仍需人工输入；“一键进入”仅在开发/演示环境开关开启时出现，由后端签发真实 JWT。生产环境即使误设开关也不会开放快捷登录。
 ```
 
 | 角色 | 账号 | 密码 |
 | --- | --- | --- |
-| 系统管理员 | `demo_admin01` | 登录页快捷入口 |
-| 巡检操作员 | `operator01` | 登录页快捷入口 |
-| 复核人员 | `reviewer01` | 登录页快捷入口 |
-| 管养决策人员 | `decision01` | 登录页快捷入口 |
-| 只读用户 | `viewer01` | 登录页快捷入口 |
+| 系统管理员 | `demo_admin01` | `DEMO_ADMIN_PASSWORD` |
+| 巡检操作员 | `operator01` | `DEMO_OPERATOR_PASSWORD` |
+| 复核人员 | `reviewer01` | `DEMO_REVIEWER_PASSWORD` |
+| 管养决策人员 | `decision01` | `DEMO_DECISION_PASSWORD` |
+| 只读用户 | `viewer01` | `DEMO_VIEWER_PASSWORD` |
 
 > 正式管理员 `admin` 从不参与快捷登录。演示账号只是"账号"，不是业务数据；关闭开关后入口隐藏，已有账号也不会被自动删除。
 > 想彻底回到空库：`.venv/Scripts/python.exe scripts/reset_demo.py`（不带 `--accounts`）。
@@ -209,6 +215,7 @@ npm install && npm run dev
 | `order:manage`（建/审/关） | | | | ✅ | |
 | `order:progress`（进度回填） | ✅ | ✅ | | | |
 | `report:export` | | | | ✅ | |
+| `ai:report` | ✅ | | ✅ | ✅ | |
 
 **双保险**：前端按权限隐藏按钮只是体验优化，真正的拦截在后端 `require_perm()` 依赖注入，绕过前端直接调接口一律 403。
 
@@ -237,7 +244,7 @@ npm install && npm run dev
 | B01 / B02 / B03 | 积水 / 结冰积雪 / 路面损坏 | B 类 路面状态 |
 | C01 / C02 | 边坡病害 / 隧道病害 | C 类 结构病害 |
 
-危害等级：I（轻微）/ II（中等）/ III（严重）/ IV（危急）。
+危害等级：I（轻微）/ II（一般）/ III（严重）/ IV（危急）。
 
 ---
 
@@ -248,6 +255,29 @@ npm install && npm run dev
 - 后端通过 `httpx` 调用，503 原样透传给前端，不会降级为假数据。
 - `/health` 返回 `model_loaded` 与 `load_error`，便于排错。
 
+### 6.1 真实飞行视频识别
+
+- 入口：工作台中道路上空的真实无人机照片，或菜单“视频识别检测”。
+- 支持 MP4 / MOV / AVI，默认最大 1024 MB；采样间隔 0.5–30 秒，单任务最多采样 900 帧。
+- 上传接口立即返回异步任务；前端每 2 秒轮询进度。后端单工作线程逐帧调用现有视觉模型，只有检出病害的关键帧才写入 `images`、`detections` 与视频帧关联表。
+- 原始视频只保存在 `backend/private_uploads/`，没有公开 URL。重复视频按“任务 + SHA-256”返回 409，失败任务可显式重试；进程重启会把中断任务恢复到可重试状态。
+- Docker 部署使用独立的 `uav_private_videos` 卷持久化原始视频；nginx 接收上限为 1100 MB，前端上传超时为 30 分钟，以覆盖 1024 MB 业务上限及 multipart 开销。
+- 当前没有 `weights/best.onnx` 时，任务必须如实失败并显示模型未加载，绝不生成假检测框。
+
+### 6.2 “小路”企业 AI 助手
+
+`小路` 通过后端 `/api/ai/status|chat|report` 代理 OpenAI-compatible 服务。浏览器不保存、也不提交 API Key；生产密钥只允许写入未跟踪的 `backend/.env`：
+
+```dotenv
+LLM_ENABLED=false
+LLM_BASE_URL=https://api.deepseek.com/v1
+LLM_API_KEY=
+LLM_MODEL=deepseek-chat
+LLM_TIMEOUT_SECONDS=40
+```
+
+获得企业密钥后再设置 `LLM_ENABLED=true` 并重启后端。报告只向模型提供有界的结构化元数据（最多 50 条检测、20 条工单），不上传原始视频或图片；对话每分钟 10 次，报告每分钟 3 次。报告权限仅授予管理员、复核人员和决策人员，操作写入审计日志但不记录对话正文或密钥。若使用互联网模型提供商，结构化任务元数据将离开本机，部署方应先完成数据分类、脱敏和供应商合规评估。
+
 ---
 
 ## 七、目录结构
@@ -256,9 +286,9 @@ npm install && npm run dev
 uav-its-v2/
 ├─ backend/
 │  ├─ app/
-│  │  ├─ main.py            FastAPI 入口：建表、seed、异常统一 JSON、13 个 router
+│  │  ├─ main.py            FastAPI 入口：建表、seed、异常统一 JSON、业务 router
 │  │  ├─ core/              config / constants / security / deps(鉴权)
-│  │  ├─ models/            14 张表 ORM
+│  │  ├─ models/            17 张表 ORM
 │  │  ├─ schemas/           请求响应模型
 │  │  ├─ services/          audit / state_machine / storage / rag / assessment / ai_client
 │  │  └─ api/               13 个路由模块
@@ -293,6 +323,8 @@ uav-its-v2/
 | 工单 | `/api/orders`（含时间线） |
 | 系统 | `/api/models`、`/api/params`、`/api/logs` |
 | 报告 | `/api/report`（summary + xlsx 导出） |
+| 视频识别 | `/api/video-inspections`（上传 / 任务 / 结果 / 重试） |
+| 小路 AI | `/api/ai`（status / chat / report） |
 
 ---
 
@@ -304,7 +336,7 @@ cd backend
 .venv/Scripts/python.exe scripts/flow_test.py    # 全链路：任务→影像→检测→复核→评估→工单→报告
 ```
 
-已验证通过项：14 张表自动创建、登录与 refresh、RBAC 越权 403、无 token 401、
+已验证通过项：17 张表自动创建、登录与 refresh、RBAC 越权 403、无 token 401、
 任务状态机（含非法流转 422 / 中止必填原因）、影像上传与 SHA-256 查重 409、
 无权重检测 503、复核留痕、评估调用真实知识库、工单全链路时间线、报告导出、
 前端 `vite build` 通过、全量 grep 无 mock/random/simulate 残留。

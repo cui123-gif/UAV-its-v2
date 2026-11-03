@@ -4,9 +4,10 @@ from app.models.order import OrderEvent, WorkOrder
 from app.models.system import AuditLog, ModelVersion, SysParam
 from app.models.task import Image, Task
 from app.models.user import RefreshToken, User
+from app.models.video_inspection import VideoInspectionJob, VideoJobFrame
 
 __all__ = [
     "User", "RefreshToken", "Road", "Device", "FlightRoute", "Task", "Image",
     "Detection", "Assessment", "Review", "WorkOrder", "OrderEvent",
-    "ModelVersion", "SysParam", "AuditLog",
+    "ModelVersion", "SysParam", "AuditLog", "VideoInspectionJob", "VideoJobFrame",
 ]

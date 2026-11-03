@@ -1,7 +1,7 @@
 import {
   DataAnalysis, OfficeBuilding, MapLocation, Document, Setting, Grid,
   Operation, Position, Van, Picture, Aim, Edit, Tickets, FolderOpened,
-  Histogram, Warning, User, Cpu, Tools,
+  Histogram, Warning, User, Cpu, Tools, Film,
 } from '@element-plus/icons-vue'
 
 /** 角色 -> 菜单权限。与后端 ROLE_PERMS 保持一致（前端隐藏按钮只是体验，后端才是防线）。 */
@@ -28,6 +28,10 @@ export const MENU = [
   },
   {
     key: 'image', title: '影像管理', icon: Picture, path: '/images',
+    roles: ['admin', 'operator', 'reviewer', 'decision', 'viewer'],
+  },
+  {
+    key: 'video', title: '视频智能检测', icon: Film, path: '/video-inspections',
     roles: ['admin', 'operator', 'reviewer', 'decision', 'viewer'],
   },
   {

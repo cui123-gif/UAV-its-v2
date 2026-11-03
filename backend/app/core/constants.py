@@ -22,11 +22,13 @@ PERMS = {
     "task:write": ["admin", "operator"],        # 任务创建与状态机操作
     "image:write": ["admin", "operator"],       # 影像上传/删除
     "detect:trigger": ["admin", "operator"],    # 触发推理
+    "video:write": ["admin", "operator"],      # 视频上传与重试
     "review:write": ["reviewer"],
     "assessment:write": ["decision"],
     "order:manage": ["decision"],                # 工单创建/审批/关闭
     "order:progress": ["admin", "operator"],    # 工单进度回填
     "report:export": ["decision"],
+    "ai:report": ["admin", "reviewer", "decision"],
 }
 
 # 角色 -> 权限点集合（由 PERMS 反推，避免两处维护）

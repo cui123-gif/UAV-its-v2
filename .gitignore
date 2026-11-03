@@ -5,6 +5,7 @@ venv/
 .env
 *.onnx
 uploads/
+private_uploads/
 weights/*.onnx
 node_modules/
 dist/
