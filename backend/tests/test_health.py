@@ -1,10 +1,18 @@
 """Public health contract tests."""
 
-from app.main import health
+from types import SimpleNamespace
+
+from app import main
 
 
-def test_health_exposes_demo_login_capability():
-    payload = health()
+def test_health_exposes_demo_login_capability(monkeypatch):
+    monkeypatch.setattr(
+        main,
+        "settings",
+        SimpleNamespace(app_env="test", demo_login_available=False),
+    )
+
+    payload = main.health()
 
     assert payload["ok"] is True
     assert payload["service"] == "uav-its-backend"
