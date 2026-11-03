@@ -1,5 +1,6 @@
 <template>
   <div class="page-card">
+    <div v-if="loadError" class="crud-error">任务加载失败 <el-button link type="primary" @click="load">重试</el-button></div>
     <div class="toolbar">
       <el-select v-model="status" clearable placeholder="状态筛选" style="width:140px" @change="load">
         <el-option v-for="s in STATUS" :key="s.value" :label="s.label" :value="s.value" />
@@ -87,6 +88,7 @@ const ALLOWED = {
 }
 const rows = ref([])
 const loading = ref(false)
+const loadError = ref(false)
 const status = ref('')
 const visible = ref(false)
 const roads = ref([]); const routes = ref([]); const devices = ref([])
@@ -96,7 +98,8 @@ const actionsOf = (s) => ALLOWED[s] || []
 
 async function load() {
   loading.value = true
-  try { rows.value = await tasksApi.list(status.value ? { status: status.value } : undefined) }
+  try { rows.value = await tasksApi.list(status.value ? { status: status.value } : undefined); loadError.value = false }
+  catch { loadError.value = true; rows.value = [] }
   finally { loading.value = false }
 }
 
@@ -106,11 +109,13 @@ function openForm() {
 }
 
 async function submit() {
-  if (!form.name) return ElMessage.warning('请填写任务名称')
-  await tasksApi.create(form)
-  ElMessage.success('任务已创建')
-  visible.value = false
-  load()
+  if (!form.name.trim()) return ElMessage.warning('请填写任务名称')
+  try {
+    await tasksApi.create({ ...form, name: form.name.trim() })
+    ElMessage.success('任务已创建')
+    visible.value = false
+    await load()
+  } catch { /* 请求层展示具体错误，保留表单供修改 */ }
 }
 
 async function onAction(row, action) {
@@ -138,9 +143,10 @@ async function onAction(row, action) {
 }
 
 onMounted(async () => {
-  load()
-  roads.value = await roadsApi.list()
-  routes.value = await routesApi.list()
-  devices.value = await devicesApi.list()
+  await load()
+  const results = await Promise.allSettled([roadsApi.list(), routesApi.list(), devicesApi.list()])
+  roads.value = results[0].status === 'fulfilled' ? results[0].value : []
+  routes.value = results[1].status === 'fulfilled' ? results[1].value : []
+  devices.value = results[2].status === 'fulfilled' ? results[2].value : []
 })
 </script>

@@ -2,13 +2,14 @@
   <div class="page-card">
     <div class="toolbar">
       <el-input v-model="keyword" placeholder="关键字" clearable style="width:180px"
-                @input="load" v-if="searchable" />
+                v-if="searchable" />
       <slot name="filters" />
       <el-button v-if="canWrite" type="primary" :icon="Plus" @click="openForm()">新增</el-button>
       <el-button :icon="Refresh" @click="load">刷新</el-button>
     </div>
 
-    <el-table :data="rows" v-loading="loading" size="small" border>
+    <div v-if="loadError" class="crud-error">数据加载失败 <el-button link type="primary" @click="load">重试</el-button></div>
+    <el-table :data="displayRows" v-loading="loading" size="small" border>
       <el-table-column v-for="c in columns" :key="c.prop" :prop="c.prop" :label="c.label"
                        :width="c.width" :formatter="c.formatter" />
       <slot name="cols" />
@@ -41,9 +42,10 @@
 </template>
 
 <script setup>
-import { onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Plus, Refresh } from '@element-plus/icons-vue'
+import { prepareCrudPayload } from './crudForm'
 
 const props = defineProps({
   api: { type: Object, required: true },
@@ -51,6 +53,7 @@ const props = defineProps({
   fields: { type: Array, default: () => [] },
   canWrite: { type: Boolean, default: false },
   searchable: { type: Boolean, default: false },
+  filters: { type: Object, default: () => ({}) },
   emptyText: { type: String, default: '暂无数据，请通过"新增"录入真实业务数据' },
 })
 const emit = defineEmits(['loaded'])
@@ -60,12 +63,19 @@ const loading = ref(false)
 const visible = ref(false)
 const keyword = ref('')
 const form = reactive({})
+const loadError = ref(false)
+const displayRows = computed(() => keyword.value.trim() ? rows.value.filter((row) =>
+  Object.values(row).some((value) => String(value ?? '').toLowerCase().includes(keyword.value.trim().toLowerCase()))) : rows.value)
 
 async function load() {
   loading.value = true
   try {
-    rows.value = await props.api.list(keyword.value ? { keyword: keyword.value } : undefined)
+    rows.value = await props.api.list(Object.keys(props.filters).length ? props.filters : undefined)
+    loadError.value = false
     emit('loaded', rows.value)
+  } catch {
+    loadError.value = true
+    rows.value = []
   } finally {
     loading.value = false
   }
@@ -78,12 +88,14 @@ function openForm(row) {
 }
 
 async function submit() {
+  const result = prepareCrudPayload(form, props.fields)
+  if (result.error) return ElMessage.warning(result.error)
   try {
-    if (form.id) await props.api.update(form.id, form)
-    else await props.api.create(form)
+    if (form.id) await props.api.update(form.id, result.data)
+    else await props.api.create(result.data)
     ElMessage.success('保存成功')
     visible.value = false
-    load()
+    await load()
   } catch { /* 统一提示 */ }
 }
 
@@ -97,5 +109,6 @@ async function onDelete(row) {
 }
 
 onMounted(load)
+watch(() => props.filters, load, { deep: true })
 defineExpose({ load })
 </script>

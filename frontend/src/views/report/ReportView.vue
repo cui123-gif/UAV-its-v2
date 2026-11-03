@@ -54,11 +54,19 @@ async function load() {
   summary.value = await reportApi.summary(p)
 }
 
-function onExport() {
+async function onExport() {
   const p = {}
   if (range.value?.length === 2) { p.start = range.value[0]; p.end = range.value[1] }
   if (!summary.value?.rows?.length) return ElMessage.warning('当前范围内没有可导出的数据')
-  window.open(reportApi.exportUrl(p), '_blank')
+  try {
+    const blob = await reportApi.export(p)
+    const url = URL.createObjectURL(blob)
+    const anchor = document.createElement('a')
+    anchor.href = url
+    anchor.download = `巡检报告_${new Date().toISOString().slice(0, 10)}.xlsx`
+    anchor.click()
+    URL.revokeObjectURL(url)
+  } catch { /* 请求层展示错误 */ }
 }
 
 onMounted(load)

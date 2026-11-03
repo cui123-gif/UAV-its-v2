@@ -65,6 +65,7 @@ export const systemApi = {
 
 export const reportApi = {
   summary: (params) => request.get('/report/summary', { params }),
+  export: (params) => request.get('/report/export', { params, responseType: 'blob' }),
   exportUrl: (params) => {
     const q = new URLSearchParams(params).toString()
     return `/api/report/export${q ? '?' + q : ''}`

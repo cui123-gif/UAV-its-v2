@@ -10,7 +10,7 @@ const routes = [
     children: [
       { path: 'home', name: 'home', component: () => import('@/views/home/HomeRouter.vue') },
       { path: 'tasks', name: 'tasks', component: () => import('@/views/task/TaskList.vue'), meta: { roles: ['admin', 'operator', 'reviewer', 'decision', 'viewer'] } },
-      { path: 'tasks/:id', name: 'task-detail', component: () => import('@/views/task/TaskDetail.vue'), meta: { roles: ['admin', 'operator', 'reviewer', 'decision'] } },
+      { path: 'tasks/:id', name: 'task-detail', component: () => import('@/views/task/TaskDetail.vue'), meta: { roles: ['admin', 'operator', 'reviewer', 'decision', 'viewer'] } },
       { path: 'routes', name: 'routes', component: () => import('@/views/route/RouteList.vue'), meta: { roles: ['admin', 'operator'] } },
       { path: 'devices', name: 'devices', component: () => import('@/views/device/DeviceList.vue'), meta: { roles: ['admin', 'operator'] } },
       { path: 'roads', name: 'roads', component: () => import('@/views/road/RoadList.vue'), meta: { roles: ['admin', 'operator', 'decision'] } },
@@ -34,10 +34,9 @@ const routes = [
 
 const router = createRouter({ history: createWebHistory(), routes })
 
-router.beforeEach(async (to) => {
-  const auth = useAuthStore()
+export async function authorizeRoute(to, auth) {
   if (to.meta.public) return true
-  if (!auth.isLogin) {
+  if (!auth.isLogin || !auth.perms.length) {
     if (!localStorage.getItem('uav_access')) return { name: 'login' }
     try {
       await auth.loadMe()
@@ -47,6 +46,8 @@ router.beforeEach(async (to) => {
   }
   if (to.meta.roles && !to.meta.roles.includes(auth.role)) return { name: '403' }
   return true
-})
+}
+
+router.beforeEach((to) => authorizeRoute(to, useAuthStore()))
 
 export default router

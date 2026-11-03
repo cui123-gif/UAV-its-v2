@@ -1,11 +1,12 @@
 <template>
-  <div class="layout">
+  <div class="layout" :class="{ 'layout--collapsed': collapsed, 'layout--mobile-open': mobileOpen }">
+    <button v-if="mobileOpen" class="mobile-mask" aria-label="关闭导航" @click="mobileOpen = false" />
     <aside class="aside">
       <div class="logo">
         <div class="mark">UAV</div>
         <div>巡检系统<small>UAV-ITS v2.0</small></div>
       </div>
-      <el-menu class="menu" :default-active="activePath" background-color="#12233d"
+      <el-menu class="menu" :default-active="activePath" :collapse="collapsed && !mobileOpen" background-color="#12233d"
                text-color="#c9d6e4" active-text-color="#79d4ff" router unique-opened>
         <template v-for="item in menus" :key="item.key">
           <el-sub-menu v-if="item.children" :index="item.key">
@@ -25,8 +26,18 @@
 
     <div class="main">
       <header class="header">
-        <div class="title">{{ roleTitle }} · {{ auth.roleName }}</div>
+        <div class="header-leading">
+          <button class="shell-icon" aria-label="切换导航" @click="toggleMenu"><el-icon><Fold /></el-icon></button>
+          <div class="header-context"><span>{{ roleTitle }}</span><el-breadcrumb separator="/"><el-breadcrumb-item to="/home">工作台</el-breadcrumb-item><el-breadcrumb-item v-if="currentTitle !== '专属工作台'">{{ currentTitle }}</el-breadcrumb-item></el-breadcrumb></div>
+        </div>
+        <el-input v-model="search" class="shell-search" placeholder="搜索菜单与功能" clearable @focus="searchOpen = true" />
+        <div v-if="searchOpen" class="shell-search-results">
+          <button v-for="item in searchResults" :key="item.path" @click="goTo(item.path)">{{ item.title }} <span>↗</span></button>
+          <p v-if="!searchResults.length">没有可访问的功能</p>
+          <button class="shell-search-close" @click="searchOpen = false">关闭搜索</button>
+        </div>
         <div class="user-box">
+          <button class="ai-header-button" aria-label="打开小路 AI 助手" @click="openAssistant"><span class="ai-status-dot" :class="{ online: aiConfigured }" />小路 AI <small>{{ aiConfigured ? '已连接' : '未配置' }}</small></button>
           <el-badge :value="todoCount" :hidden="!todoCount" :max="99">
             <el-button :icon="Bell" circle size="small" @click="loadTodos" title="我的待办" />
           </el-badge>
@@ -56,6 +67,9 @@
         </div>
       </header>
 
+      <nav class="shell-tabs" aria-label="访问页签">
+        <button v-for="tab in tabs" :key="tab.path" :class="{ active: route.path === tab.path }" @click="goTo(tab.path)">{{ tab.title }}<span v-if="tab.path !== '/home'" aria-label="关闭页签" @click.stop="closeTab(tab.path)">×</span></button>
+      </nav>
       <div class="content"><router-view /></div>
     </div>
 
@@ -78,15 +92,16 @@
 </template>
 
 <script setup>
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { ArrowDown, Bell, Key, SwitchButton, User } from '@element-plus/icons-vue'
+import { ArrowDown, Bell, Fold, Key, SwitchButton, User } from '@element-plus/icons-vue'
 import { useAuthStore } from '@/stores/auth'
 import { menuOfRole } from '@/menu'
 import request from '@/api/request'
 import { authApi } from '@/api'
 import AiAssistant from '@/components/assistant/AiAssistant.vue'
+import { aiApi } from '@/api/business'
 
 const route = useRoute()
 const router = useRouter()
@@ -109,6 +124,27 @@ const activePath = computed(() => route.path)
 const todoCount = ref(0)
 const pwdVisible = ref(false)
 const pwd = ref({ old: '', next: '' })
+const collapsed = ref(false)
+const mobileOpen = ref(false)
+const search = ref('')
+const searchOpen = ref(false)
+const aiConfigured = ref(false)
+const tabs = ref([{ path: '/home', title: '专属工作台' }])
+const flatMenus = computed(() => menus.value.flatMap((item) => item.children || [item]))
+const currentTitle = computed(() => flatMenus.value.find((item) => route.path === item.path || route.path.startsWith(`${item.path}/`))?.title || route.meta.title || '工作台')
+const searchResults = computed(() => flatMenus.value.filter((item) => !search.value || item.title.includes(search.value.trim())).slice(0, 8))
+function goTo(path) { searchOpen.value = false; mobileOpen.value = false; router.push(path) }
+function toggleMenu() { if (window.innerWidth <= 760) mobileOpen.value = !mobileOpen.value; else collapsed.value = !collapsed.value }
+function openAssistant() { window.dispatchEvent(new CustomEvent('uavits:assistant-open')) }
+function closeTab(path) {
+  tabs.value = tabs.value.filter((tab) => tab.path !== path)
+  if (route.path === path) router.push(tabs.value.at(-1)?.path || '/home')
+}
+watch(() => route.path, (path) => {
+  const title = flatMenus.value.find((item) => path === item.path || path.startsWith(`${item.path}/`))?.title || '详情'
+  if (!tabs.value.some((tab) => tab.path === path)) tabs.value.push({ path, title })
+  mobileOpen.value = false
+}, { immediate: true })
 
 async function loadTodos() {
   try {
@@ -156,6 +192,7 @@ function beforePwdClose(done) {
 }
 
 onMounted(() => {
+  aiApi.status().then((state) => { aiConfigured.value = state.llm?.configured === true }).catch(() => {})
   if (mustChange.value) pwdVisible.value = true
   request.get('/dashboard/todos').then((d) => {
     todoCount.value = (d.items || []).reduce((s, i) => s + (i.count || 1), 0)
