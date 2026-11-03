@@ -1,9 +1,8 @@
 <template>
-  <CrudTable :api="routesApi" :columns="columns" :fields="fields" :filters="routeFilters" :can-write="auth.can('base:write')"
+  <CrudTable title="航线" description="管理飞行高度、速度、里程与关联路段，形成可复用的巡检航线台账。" :api="routesApi" :columns="columns" :fields="fields" :filters="routeFilters" :can-write="auth.can('base:write')"
              empty-text="还没有航线，请点击新增登记实际航线参数">
     <template #filters>
-      <el-select v-model="roadId" clearable placeholder="按路段筛选" style="width:180px"
-                 >
+      <el-select v-model="roadId" clearable placeholder="按路段筛选" style="width:180px">
         <el-option v-for="r in roads" :key="r.id" :label="r.name" :value="r.id" />
       </el-select>
     </template>

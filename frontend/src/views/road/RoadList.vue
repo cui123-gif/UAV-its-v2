@@ -1,5 +1,5 @@
 <template>
-  <CrudTable :api="roadsApi" :columns="columns" :fields="fields" :can-write="auth.can('base:write')"
+  <CrudTable title="路段" description="维护道路基础台账，为航线规划、巡检任务和风险定位提供统一参照。" :api="roadsApi" :columns="columns" :fields="fields" :can-write="auth.can('base:write')"
              empty-text="还没有路段数据，请在管养单位提供的路段台账基础上录入真实路段" />
 </template>
 

@@ -1,5 +1,5 @@
 <template>
-  <CrudTable :api="devicesApi" :columns="columns" :fields="fields" :can-write="auth.can('base:write')"
+  <CrudTable title="设备" description="查看无人机在册状态、设备型号与续航信息，支撑任务资源调度。" :api="devicesApi" :columns="columns" :fields="fields" :can-write="auth.can('base:write')"
              empty-text="还没有无人机设备，请录入实际在册的设备台账" />
 </template>
 

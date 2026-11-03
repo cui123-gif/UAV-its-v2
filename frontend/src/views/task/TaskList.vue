@@ -1,7 +1,11 @@
 <template>
-  <div class="page-card">
+  <div class="business-page">
+    <header class="business-hero"><div><span class="business-hero__eyebrow">UAV-ITS / MISSION CONTROL</span><h1>巡检任务管理</h1><p>规划飞行任务、追踪执行进度，形成影像采集与病害识别的完整链路。</p></div><div class="business-hero__count"><strong>{{ rows.length }}</strong><span>巡检任务</span></div></header>
+    <div class="business-stats"><div><span>任务总数</span><strong>{{ rows.length }}</strong><small>当前筛选范围</small></div><div><span>执行中</span><strong>{{ rows.filter((r) => r.status === 'running').length }}</strong><small>正在巡检</small></div><div><span>已完成</span><strong>{{ rows.filter((r) => r.status === 'completed').length }}</strong><small>待归档与复核</small></div></div>
+    <section class="business-panel">
+    <div class="business-panel__heading"><div><h2>任务列表</h2><p>按状态查看任务，并在操作列推进流程</p></div></div>
     <div v-if="loadError" class="crud-error">任务加载失败 <el-button link type="primary" @click="load">重试</el-button></div>
-    <div class="toolbar">
+    <div class="toolbar business-toolbar">
       <el-select v-model="status" clearable placeholder="状态筛选" style="width:140px" @change="load">
         <el-option v-for="s in STATUS" :key="s.value" :label="s.label" :value="s.value" />
       </el-select>
@@ -9,7 +13,7 @@
       <el-button :icon="Refresh" @click="load">刷新</el-button>
     </div>
 
-    <el-table :data="rows" v-loading="loading" size="small" border>
+    <el-table :data="rows" v-loading="loading" class="business-table">
       <el-table-column prop="code" label="任务编号" width="140" />
       <el-table-column prop="name" label="任务名称" />
       <el-table-column prop="status" label="状态" width="100">
@@ -33,8 +37,10 @@
           </template>
         </template>
       </el-table-column>
-      <template #empty><div class="muted" style="padding:16px 0">暂无巡检任务，点击"新建任务"创建</div></template>
+      <template #empty><div class="business-empty"><span>◇</span><b>暂无巡检任务</b><p>创建任务后即可关联路段、航线与无人机</p><el-button v-if="auth.can('task:write')" type="primary" plain @click="openForm()">新建任务</el-button></div></template>
     </el-table>
+    <div class="business-panel__footer">显示 {{ rows.length }} 条任务 <span>状态由实际工作流更新</span></div>
+    </section>
 
     <el-dialog v-model="visible" title="新建巡检任务" width="520px">
       <el-form :model="form" label-width="100px">
