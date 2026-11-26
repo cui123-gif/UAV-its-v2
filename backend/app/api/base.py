@@ -2,6 +2,8 @@
 
 GET 对所有角色开放（只读页面需要），写操作需 base:write 权限（admin/operator）。
 """
+import json
+
 from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy.orm import Session
 
@@ -46,8 +48,17 @@ class RouteIn(BaseModel):
     distance_km: float | None = None
     est_duration_min: int | None = None
     waypoint_count: int | None = None
+    waypoints: list | None = None
     kml_path: str | None = None
     remark: str | None = None
+
+
+def _route_payload(body: RouteIn) -> dict:
+    """waypoints 以 JSON 文本落库，其余字段原样透传。"""
+    data = body.model_dump()
+    points = data.get("waypoints")
+    data["waypoints"] = json.dumps(points, ensure_ascii=False) if points else None
+    return data
 
 
 def _get_or_404(db, model, pk):
@@ -161,7 +172,7 @@ def create_route(body: RouteIn, request: Request, db: Session = Depends(get_db),
                  user=Depends(require_perm("base:write"))):
     if db.query(FlightRoute).filter(FlightRoute.code == body.code).first():
         raise HTTPException(409, "航线编号已存在")
-    r = FlightRoute(**body.model_dump())
+    r = FlightRoute(**_route_payload(body))
     db.add(r)
     db.commit()
     db.refresh(r)
@@ -173,7 +184,7 @@ def create_route(body: RouteIn, request: Request, db: Session = Depends(get_db),
 def update_route(pk: int, body: RouteIn, request: Request, db: Session = Depends(get_db),
                  user=Depends(require_perm("base:write"))):
     r = _get_or_404(db, FlightRoute, pk)
-    for k, v in body.model_dump().items():
+    for k, v in _route_payload(body).items():
         setattr(r, k, v)
     db.commit()
     write_audit(db, user, "route:update", r.code, body.model_dump(), request)

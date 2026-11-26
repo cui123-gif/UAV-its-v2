@@ -1,8 +1,60 @@
 <template>
   <div class="ai-assistant">
-    <button type="button" class="ai-assistant__fab" aria-label="打开小路 AI 助手" @click="toggle">
-      <span class="ai-assistant__glyph">路</span><i /><small>AI</small>
-    </button>
+    <div class="ai-pet" :class="{ 'ai-pet--drag': dragging }" role="button" tabindex="0"
+         aria-label="打开小路 AI 助手" :style="{ left: pos.x + 'px', top: pos.y + 'px' }"
+         @pointerdown.prevent="onPointerDown" @keydown.enter.prevent="toggle" @keydown.space.prevent="toggle">
+      <svg class="ai-pet__body" viewBox="0 0 120 120" aria-hidden="true">
+        <defs>
+          <linearGradient id="pet-head" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0" stop-color="#1a6f9c" />
+            <stop offset="0.55" stop-color="#0d4a72" />
+            <stop offset="1" stop-color="#082f4d" />
+          </linearGradient>
+          <linearGradient id="pet-face" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0" stop-color="#06263c" />
+            <stop offset="1" stop-color="#04182a" />
+          </linearGradient>
+        </defs>
+
+        <ellipse class="ai-pet__shadow" cx="60" cy="108" rx="24" ry="4.4" />
+
+        <line class="ai-pet__antenna" x1="60" y1="20" x2="60" y2="9" />
+        <circle class="ai-pet__signal" cx="60" cy="7.4" r="4.6" />
+
+        <rect class="ai-pet__head" x="17" y="19" width="86" height="76" rx="27" />
+        <circle class="ai-pet__ear" cx="19" cy="53" r="6.4" />
+        <circle class="ai-pet__ear" cx="101" cy="53" r="6.4" />
+
+        <rect class="ai-pet__face" x="25" y="30" width="70" height="54" rx="21" />
+
+        <g transform="translate(45 55)">
+          <g class="ai-pet__eye">
+            <ellipse class="ai-pet__eyeball" rx="11.6" ry="12.4" />
+            <g class="ai-pet__pupils" :transform="`translate(${pupil.x} ${pupil.y})`">
+              <circle class="ai-pet__pupil" r="5.8" />
+              <circle class="ai-pet__glint" cx="-2.1" cy="-2.2" r="1.9" />
+            </g>
+          </g>
+        </g>
+        <g transform="translate(75 55)">
+          <g class="ai-pet__eye">
+            <ellipse class="ai-pet__eyeball" rx="11.6" ry="12.4" />
+            <g class="ai-pet__pupils" :transform="`translate(${pupil.x} ${pupil.y})`">
+              <circle class="ai-pet__pupil" r="5.8" />
+              <circle class="ai-pet__glint" cx="-2.1" cy="-2.2" r="1.9" />
+            </g>
+          </g>
+        </g>
+
+        <ellipse class="ai-pet__blush" cx="34" cy="73" rx="6.2" ry="3.6" />
+        <ellipse class="ai-pet__blush" cx="86" cy="73" rx="6.2" ry="3.6" />
+        <path class="ai-pet__mouth" d="M53 76 q7 6.5 14 0" />
+
+        <rect class="ai-pet__foot" x="39" y="96" width="15" height="9" rx="4.5" />
+        <rect class="ai-pet__foot" x="66" y="96" width="15" height="9" rx="4.5" />
+      </svg>
+      <span class="ai-pet__label">小路</span>
+    </div>
 
     <section v-if="open" class="ai-assistant__panel" aria-label="小路 AI 助手面板">
       <header>
@@ -68,7 +120,7 @@
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import DOMPurify from 'dompurify'
 import { marked } from 'marked'
 import { aiApi, tasksApi } from '@/api/business'
@@ -86,6 +138,83 @@ const statusInfo = ref(null)
 const tasks = ref([])
 const selectedTaskId = ref(null)
 const { history, add, clear } = useAiHistory(props.userId)
+
+// ---- 桌宠：拖动、位置记忆、眼睛跟随 ----
+const PET_SIZE = 108
+const PET_STORAGE = 'uavits_ai_pet_pos'
+const pos = reactive({ x: 0, y: 0 })
+const pupil = ref({ x: 0, y: 0 })
+const dragging = ref(false)
+let dragMoved = false
+let startX = 0, startY = 0, originX = 0, originY = 0
+let pupilRaf = 0
+let pupilEvent = null
+
+function clampPos(x, y) {
+  const maxX = Math.max(0, window.innerWidth - PET_SIZE)
+  const maxY = Math.max(0, window.innerHeight - PET_SIZE)
+  return {
+    x: Math.min(Math.max(0, x), maxX),
+    y: Math.min(Math.max(0, y), maxY),
+  }
+}
+function loadPos() {
+  const fallback = clampPos(window.innerWidth - PET_SIZE - 26, window.innerHeight - PET_SIZE - 30)
+  try {
+    const saved = JSON.parse(localStorage.getItem(PET_STORAGE) || 'null')
+    if (saved && Number.isFinite(saved.x) && Number.isFinite(saved.y)) {
+      const next = clampPos(saved.x, saved.y)
+      pos.x = next.x; pos.y = next.y
+      return
+    }
+  } catch { /* 忽略损坏的本地缓存 */ }
+  pos.x = fallback.x; pos.y = fallback.y
+}
+function onPointerDown(event) {
+  if (event.button !== undefined && event.button !== 0) return
+  dragging.value = true
+  dragMoved = false
+  startX = event.clientX; startY = event.clientY
+  originX = pos.x; originY = pos.y
+  window.addEventListener('pointermove', onPointerMove)
+  window.addEventListener('pointerup', onPointerUp)
+}
+function onPointerMove(event) {
+  if (!dragging.value) return
+  const dx = event.clientX - startX
+  const dy = event.clientY - startY
+  if (!dragMoved && Math.hypot(dx, dy) < 5) return
+  dragMoved = true
+  const next = clampPos(originX + dx, originY + dy)
+  pos.x = next.x; pos.y = next.y
+}
+function onPointerUp() {
+  window.removeEventListener('pointermove', onPointerMove)
+  window.removeEventListener('pointerup', onPointerUp)
+  const wasClick = dragging.value && !dragMoved
+  if (dragMoved) localStorage.setItem(PET_STORAGE, JSON.stringify({ x: pos.x, y: pos.y }))
+  dragging.value = false
+  if (wasClick) toggle()
+}
+function updatePupil() {
+  pupilRaf = 0
+  if (!pupilEvent) return
+  const dx = pupilEvent.clientX - (pos.x + PET_SIZE / 2)
+  const dy = pupilEvent.clientY - (pos.y + PET_SIZE * 0.46)
+  const distance = Math.hypot(dx, dy)
+  const reach = Math.min(3.4, distance / 45)
+  pupil.value = distance > 1
+    ? { x: Number(((dx / distance) * reach).toFixed(2)), y: Number(((dy / distance) * reach).toFixed(2)) }
+    : { x: 0, y: 0 }
+}
+function onMouseMove(event) {
+  pupilEvent = event
+  if (!pupilRaf) pupilRaf = requestAnimationFrame(updatePupil)
+}
+function onResize() {
+  const next = clampPos(pos.x, pos.y)
+  pos.x = next.x; pos.y = next.y
+}
 
 const configured = computed(() => statusInfo.value?.llm?.configured === true)
 const statusText = computed(() => {
@@ -160,6 +289,18 @@ function downloadReport(content) {
   URL.revokeObjectURL(url)
 }
 function openFromEvent() { open.value = true; loadState() }
-onMounted(() => window.addEventListener('uavits:assistant-open', openFromEvent))
-onBeforeUnmount(() => window.removeEventListener('uavits:assistant-open', openFromEvent))
+onMounted(() => {
+  loadPos()
+  window.addEventListener('uavits:assistant-open', openFromEvent)
+  window.addEventListener('mousemove', onMouseMove, { passive: true })
+  window.addEventListener('resize', onResize)
+})
+onBeforeUnmount(() => {
+  window.removeEventListener('uavits:assistant-open', openFromEvent)
+  window.removeEventListener('mousemove', onMouseMove)
+  window.removeEventListener('resize', onResize)
+  window.removeEventListener('pointermove', onPointerMove)
+  window.removeEventListener('pointerup', onPointerUp)
+  if (pupilRaf) cancelAnimationFrame(pupilRaf)
+})
 </script>

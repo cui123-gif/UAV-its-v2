@@ -3,6 +3,7 @@ __pycache__/
 .venv/
 venv/
 .env
+*.db
 *.onnx
 uploads/
 private_uploads/

@@ -19,9 +19,12 @@ export const tasksApi = {
 
 export const imagesApi = {
   list: (params) => request.get('/images', { params }),
-  upload: (formData, taskId) => request.post(
-    taskId ? `/images?task_id=${taskId}` : '/images', formData,
-    { headers: { 'Content-Type': 'multipart/form-data' } }),
+  upload: (formData, onProgress) => request.post('/images', formData, {
+    headers: { 'Content-Type': 'multipart/form-data' },
+    onUploadProgress: (event) => {
+      if (onProgress) onProgress(event.total ? Math.round((event.loaded * 100) / event.total) : 0)
+    },
+  }),
   remove: (id) => request.delete(`/images/${id}`),
 }
 

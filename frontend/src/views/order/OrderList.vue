@@ -1,124 +1,380 @@
 <template>
-  <div class="page-card">
-    <div class="toolbar">
-      <el-select v-model="status" clearable placeholder="状态" style="width:130px" @change="load">
-        <el-option v-for="s in STATUS" :key="s" :label="s" :value="s" />
-      </el-select>
-      <el-checkbox v-model="overdue" @change="load">仅看超期</el-checkbox>
-      <el-button v-if="auth.can('order:manage')" type="primary" :icon="Plus" @click="openCreate">新建工单</el-button>
-      <el-button :icon="Refresh" @click="load">刷新</el-button>
+  <div class="business-page">
+    <header class="business-hero">
+      <div>
+        <span class="business-hero__eyebrow">UAV-ITS / MAINTENANCE ORDER</span>
+        <h1>养护工单</h1>
+        <p>从病害评估到处置闭环，跟踪工单审批、派发、处理与完工进度，超期工单及时预警。</p>
+      </div>
+      <div class="business-hero__count"><strong>{{ rows.length }}</strong><span>工单</span></div>
+    </header>
+
+    <div class="business-stats order-stats">
+      <div>
+        <span>工单总数</span>
+        <strong>{{ stats.total }}</strong>
+        <small>当前全部工单</small>
+      </div>
+      <div>
+        <span>进行中</span>
+        <strong>{{ stats.active }}</strong>
+        <small>已派发与处理中</small>
+      </div>
+      <div>
+        <span>已完成</span>
+        <strong>{{ stats.finished }}</strong>
+        <small>已完工与已关闭</small>
+      </div>
+      <div>
+        <span>超期</span>
+        <strong class="danger-text">{{ stats.overdue }}</strong>
+        <small>已过截止时间且未完工</small>
+      </div>
     </div>
 
-    <el-table :data="rows" v-loading="loading" size="small" border>
-      <el-table-column prop="code" label="工单号" width="140" />
-      <el-table-column prop="title" label="标题" />
-      <el-table-column prop="priority" label="优先级" width="90">
-        <template #default="{ row }">
-          <el-tag :type="row.priority === 'urgent' ? 'danger' : row.priority === 'high' ? 'warning' : 'info'">
-            {{ row.priority }}
-          </el-tag>
-        </template>
-      </el-table-column>
-      <el-table-column prop="status" label="状态" width="110" />
-      <el-table-column prop="assignee_unit" label="处置单位" width="130" />
-      <el-table-column prop="deadline" label="期限" width="110" />
-      <el-table-column label="操作" width="200" fixed="right">
-        <template #default="{ row }">
-          <el-button link @click="showTimeline(row)">时间线</el-button>
-          <el-button v-for="a in nextActions(row.status)" :key="a" link type="primary"
-                     @click="onAction(row, a)" v-if="canAct(a)">{{ ACTION_LABEL[a] }}</el-button>
-        </template>
-      </el-table-column>
-      <template #empty><div class="muted" style="padding:16px 0">暂无工单</div></template>
-    </el-table>
+    <section class="business-panel">
+      <div class="business-panel__heading">
+        <div><h2>流转阶段</h2><p>按工单状态顺序展示数量，点击阶段筛选，再次点击取消筛选</p></div>
+        <span class="dist-total">{{ status ? `当前筛选：${statusLabel(status)}` : '当前未筛选' }}</span>
+      </div>
 
-    <el-dialog v-model="timelineVisible" title="工单时间线" width="560px">
-      <el-timeline v-if="detail?.events?.length">
-        <el-timeline-item v-for="e in detail.events" :key="e.id"
-                          :timestamp="e.created_at" :type="e.event === 'created' ? 'primary' : 'success'">
-          {{ EVENT_LABEL[e.event] || e.event }} · {{ e.actor_name || '系统'
-          }}<span v-if="e.note"> · {{ e.note }}</span>
-        </el-timeline-item>
-      </el-timeline>
-      <el-empty v-else description="无时间线记录" />
-    </el-dialog>
+      <div class="stage-flow">
+        <button v-for="s in STAGES" :key="s" type="button" class="stage"
+                :class="{ 'is-active': status === s }" @click="toggleStage(s)">
+          <span>{{ statusLabel(s) }}</span>
+          <strong>{{ stageCount(s) }}</strong>
+        </button>
+      </div>
 
-    <el-dialog v-model="createVisible" title="新建养护工单" width="480px">
-      <el-form :model="form" label-width="90px">
-        <el-form-item label="标题" required><el-input v-model="form.title" /></el-form-item>
-        <el-form-item label="关联检测ID">
-          <el-input v-model="form.detection_id" type="number" placeholder="可留空" />
+      <div class="business-panel__heading list-heading">
+        <div><h2>工单列表</h2><p>审批、派发、处理与关闭均在操作列推进</p></div>
+      </div>
+      <div class="toolbar business-toolbar">
+        <el-select v-model="status" clearable placeholder="状态" style="width:140px">
+          <el-option v-for="s in STAGES" :key="s" :label="statusLabel(s)" :value="s" />
+        </el-select>
+        <el-checkbox v-model="overdue">仅看超期</el-checkbox>
+        <el-button v-if="auth.can('order:manage')" type="primary" :icon="Plus" @click="openCreate">新建工单</el-button>
+        <el-button :icon="Refresh" @click="load">刷新</el-button>
+      </div>
+
+      <div v-if="loadError" class="crud-error">工单数据加载失败 <el-button link type="primary" @click="load">重试</el-button></div>
+
+      <el-table :data="displayRows" v-loading="loading" class="business-table">
+        <el-table-column label="工单编号" min-width="170">
+          <template #default="{ row }">
+            <div class="cell-main">{{ row.code || '-' }}</div>
+            <div class="cell-sub">创建 {{ formatTime(row.created_at) }}</div>
+          </template>
+        </el-table-column>
+        <el-table-column label="关联病害/路段" min-width="190">
+          <template #default="{ row }">
+            <div class="cell-main">{{ row.title || '未命名工单' }}</div>
+            <div class="cell-sub">
+              {{ row.detection_id ? `关联病害 #${row.detection_id}` : '未关联病害' }}
+              <span v-if="row.assignee_unit"> · {{ row.assignee_unit }}</span>
+            </div>
+          </template>
+        </el-table-column>
+        <el-table-column label="状态" width="108">
+          <template #default="{ row }">
+            <span class="status-pill" :class="`is-${row.status || 'pending'}`">{{ statusLabel(row.status) }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="进度" min-width="160">
+          <template #default="{ row }">
+            <div class="meter">
+              <div class="meter__track"><span :style="{ width: progressPercent(row) + '%' }"></span></div>
+              <b>{{ progressPercent(row) }}%</b>
+            </div>
+          </template>
+        </el-table-column>
+        <el-table-column label="优先级" width="100">
+          <template #default="{ row }">
+            <span class="priority-tag" :class="`is-${row.priority || 'normal'}`">{{ priorityLabel(row.priority) }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="截止时间" width="140">
+          <template #default="{ row }">
+            <span class="deadline" :class="{ 'is-overdue': isOverdue(row) }">{{ row.deadline || '未设置' }}</span>
+            <div v-if="isOverdue(row)" class="overdue-hint">已超期</div>
+          </template>
+        </el-table-column>
+        <el-table-column label="操作" width="230" fixed="right">
+          <template #default="{ row }">
+            <el-button link @click="showTimeline(row)">时间线</el-button>
+            <template v-for="a in nextActions(row.status)" :key="a">
+              <el-button v-if="canAct(a)" link type="primary" @click="onAction(row, a)">{{ ACTION_LABEL[a] }}</el-button>
+            </template>
+          </template>
+        </el-table-column>
+        <template #empty>
+          <div class="business-empty">
+            <span>◇</span>
+            <b>暂无工单</b>
+            <p>从评估记录创建养护工单后，可在此跟踪审批与处置进度</p>
+          </div>
+        </template>
+      </el-table>
+      <div class="business-panel__footer">显示 {{ displayRows.length }} 条工单 <span>超期按截止日期与当前时间比较</span></div>
+    </section>
+
+    <el-dialog v-model="createVisible" title="新建养护工单" width="min(520px, 94vw)">
+      <el-form :model="form" label-width="96px">
+        <el-form-item label="工单标题" required>
+          <el-input v-model="form.title" placeholder="简要描述处置事项" />
+        </el-form-item>
+        <el-form-item label="关联病害">
+          <el-input v-model.number="form.detection_id" type="number" placeholder="填写检测结果 ID（可留空）" />
         </el-form-item>
         <el-form-item label="优先级">
           <el-select v-model="form.priority" style="width:100%">
-            <el-option v-for="p in ['urgent', 'high', 'normal', 'low']" :key="p" :label="p" :value="p" />
+            <el-option v-for="p in PRIORITIES" :key="p.value" :label="p.label" :value="p.value" />
           </el-select>
         </el-form-item>
-        <el-form-item label="处置单位"><el-input v-model="form.assignee_unit" /></el-form-item>
-        <el-form-item label="期限"><el-date-picker v-model="form.deadline" value-format="YYYY-MM-DD" /></el-form-item>
+        <el-form-item label="处置单位">
+          <el-input v-model="form.assignee_unit" />
+        </el-form-item>
+        <el-form-item label="截止日期">
+          <el-date-picker v-model="form.deadline" type="date" value-format="YYYY-MM-DD" style="width:100%" />
+        </el-form-item>
+        <el-form-item label="估算费用">
+          <el-input v-model.number="form.est_cost" type="number" />
+        </el-form-item>
       </el-form>
       <template #footer>
         <el-button @click="createVisible = false">取消</el-button>
         <el-button type="primary" @click="submitCreate">提交</el-button>
       </template>
     </el-dialog>
+
+    <el-dialog v-model="timelineVisible" title="工单时间线" width="min(560px, 94vw)">
+      <div v-if="timelineRow" class="timeline-head">
+        <b>{{ timelineRow.code }}</b>
+        <span>{{ timelineRow.title }}</span>
+      </div>
+      <el-timeline v-if="events.length">
+        <el-timeline-item v-for="e in events" :key="e.id" :timestamp="formatTime(e.created_at)">
+          <div class="timeline-title">
+            {{ eventLabel(e.event) }}<span v-if="e.actor_name"> · {{ e.actor_name }}</span>
+          </div>
+          <p v-if="e.note" class="muted timeline-note">{{ e.note }}</p>
+        </el-timeline-item>
+      </el-timeline>
+      <el-empty v-else description="无时间线记录" />
+    </el-dialog>
   </div>
 </template>
 
 <script setup>
-import { onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Plus, Refresh } from '@element-plus/icons-vue'
 import { ordersApi } from '@/api/business'
 import { useAuthStore } from '@/stores/auth'
 
 const auth = useAuthStore()
-const STATUS = ['pending', 'approved', 'dispatched', 'processing', 'done', 'closed', 'rejected']
-const FLOW = {
-  pending: ['approved', 'rejected'], approved: ['dispatched', 'rejected'],
-  dispatched: ['processing'], processing: ['done'], done: ['closed'],
-  closed: [], rejected: [],
-}
-const ACTION_LABEL = { approved: '审批', rejected: '驳回', dispatched: '派发',
-  processing: '开始处理', done: '完工', closed: '关闭' }
-const EVENT_LABEL = { created: '创建', approved: '审批通过', rejected: '驳回',
-  dispatched: '已派发', processing: '处理中', done: '完工', closed: '关闭', comment: '备注' }
-
 const rows = ref([])
 const loading = ref(false)
+const loadError = ref(false)
 const status = ref('')
 const overdue = ref(false)
-const detail = ref(null)
-const timelineVisible = ref(false)
 const createVisible = ref(false)
-const form = reactive({ title: '', detection_id: null, priority: 'normal', assignee_unit: '', deadline: '' })
+const timelineVisible = ref(false)
+const timelineRow = ref(null)
+const events = ref([])
 
-const nextActions = (s) => FLOW[s] || []
-const canAct = (a) => (['approved', 'rejected', 'dispatched', 'closed'].includes(a)
-  ? auth.can('order:manage') : auth.can('order:manage') || auth.can('order:progress'))
+const form = reactive({
+  title: '', detection_id: null, priority: 'normal',
+  assignee_unit: '', deadline: '', est_cost: null,
+})
+
+const STATUS_FLOW = {
+  pending: ['approved', 'rejected'],
+  approved: ['dispatched', 'rejected'],
+  dispatched: ['processing'],
+  processing: ['done'],
+  done: ['closed'],
+  closed: [],
+  rejected: [],
+}
+const STATUS_META = {
+  pending: { label: '待审批' },
+  approved: { label: '已审批' },
+  dispatched: { label: '已派发' },
+  processing: { label: '处理中' },
+  done: { label: '已完工' },
+  closed: { label: '已关闭' },
+  rejected: { label: '已驳回' },
+}
+const STAGES = ['pending', 'approved', 'dispatched', 'processing', 'done', 'closed']
+const PROGRESS = { pending: 10, approved: 30, dispatched: 50, processing: 70, done: 90, closed: 100, rejected: 0 }
+const ACTION_LABEL = {
+  approved: '审批通过', rejected: '驳回', dispatched: '派发',
+  processing: '开始处理', done: '完工', closed: '关闭工单',
+}
+const PRIORITIES = [
+  { value: 'urgent', label: '紧急' },
+  { value: 'high', label: '高' },
+  { value: 'normal', label: '普通' },
+  { value: 'low', label: '低' },
+]
+const EVENT_LABEL = { created: '创建工单', ...ACTION_LABEL }
+
+const statusLabel = (s) => (STATUS_META[s] || {}).label || s || '未知'
+const priorityLabel = (p) => (PRIORITIES.find((x) => x.value === p) || {}).label || p || '普通'
+const eventLabel = (e) => EVENT_LABEL[e] || e || '状态更新'
+const nextActions = (s) => STATUS_FLOW[s] || []
+
+function canAct(action) {
+  if (['approved', 'rejected', 'dispatched', 'closed'].includes(action)) return auth.can('order:manage')
+  if (['processing', 'done'].includes(action)) return auth.can('order:manage') || auth.can('order:progress')
+  return false
+}
+
+const now = new Date()
+const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
+
+function isOverdue(row) {
+  if (!row.deadline || ['done', 'closed'].includes(row.status)) return false
+  return String(row.deadline).slice(0, 10) < todayStr
+}
+
+const stats = computed(() => ({
+  total: rows.value.length,
+  active: rows.value.filter((r) => ['dispatched', 'processing'].includes(r.status)).length,
+  finished: rows.value.filter((r) => ['done', 'closed'].includes(r.status)).length,
+  overdue: rows.value.filter((r) => isOverdue(r)).length,
+}))
+
+const displayRows = computed(() => rows.value.filter((row) => {
+  if (status.value && row.status !== status.value) return false
+  if (overdue.value && !isOverdue(row)) return false
+  return true
+}))
+
+const stageCount = (s) => rows.value.filter((r) => r.status === s).length
+
+const progressPercent = (row) => PROGRESS[row.status] ?? 0
+
+function toggleStage(s) {
+  status.value = status.value === s ? '' : s
+}
+
+function formatTime(value) {
+  if (!value) return '-'
+  const d = new Date(value)
+  if (Number.isNaN(d.getTime())) return String(value)
+  const p = (n) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`
+}
 
 async function load() {
   loading.value = true
   try {
-    const p = {}
-    if (status.value) p.status = status.value
-    if (overdue.value) p.overdue = true
-    rows.value = await ordersApi.list(p)
-  } finally { loading.value = false }
+    rows.value = await ordersApi.list()
+    loadError.value = false
+  } catch {
+    rows.value = []
+    loadError.value = true
+  } finally {
+    loading.value = false
+  }
 }
-function openCreate() { createVisible.value = true }
+
+function openCreate() {
+  Object.assign(form, {
+    title: '', detection_id: null, priority: 'normal',
+    assignee_unit: '', deadline: '', est_cost: null,
+  })
+  createVisible.value = true
+}
+
 async function submitCreate() {
-  if (!form.title) return ElMessage.warning('请填写标题')
-  await ordersApi.create({ ...form, detection_id: form.detection_id || null })
-  ElMessage.success('工单已创建，待审批')
-  createVisible.value = false
-  load()
+  if (!form.title || !form.title.trim()) return ElMessage.warning('请填写标题')
+  try {
+    await ordersApi.create({
+      ...form,
+      title: form.title.trim(),
+      detection_id: form.detection_id || null,
+      est_cost: form.est_cost === '' ? null : form.est_cost,
+    })
+    ElMessage.success('工单已创建，待审批')
+    createVisible.value = false
+    load()
+  } catch { /* 请求层已提示错误 */ }
 }
-async function showTimeline(row) { detail.value = await ordersApi.get(row.id); timelineVisible.value = true }
+
+async function showTimeline(row) {
+  timelineRow.value = row
+  events.value = []
+  timelineVisible.value = true
+  try {
+    const data = await ordersApi.get(row.id)
+    events.value = data.events || []
+  } catch {
+    events.value = []
+  }
+}
+
 async function onAction(row, action) {
-  await ordersApi.action(row.id, { action, note: ACTION_LABEL[action] })
-  ElMessage.success(`已执行：${ACTION_LABEL[action]}`)
-  load()
+  try {
+    await ordersApi.action(row.id, { action, note: ACTION_LABEL[action] })
+    ElMessage.success(`已执行：${ACTION_LABEL[action]}`)
+    load()
+  } catch { /* 请求层已提示错误 */ }
 }
+
 onMounted(load)
 </script>
+
+<style scoped>
+.order-stats { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.danger-text { color: #ff7b8e !important; }
+.dist-total { color: #85aec3; font-size: 11px; letter-spacing: .5px; }
+.stage-flow { display: flex; gap: 10px; margin-bottom: 20px; }
+.stage { position: relative; flex: 1; display: flex; flex-direction: column; gap: 5px; align-items: flex-start; padding: 11px 13px; border: 1px solid #21445f; border-radius: 9px; background: linear-gradient(140deg, #102b43, #0a2035); color: #9ebfd1; text-align: left; transition: .2s ease; }
+.stage:not(:last-child):after { content: '›'; position: absolute; right: -10px; top: 50%; transform: translateY(-50%); color: #3f6d89; font-size: 15px; }
+.stage:hover { border-color: #2f89ac; color: #dcf4ff; }
+.stage.is-active { border-color: #34d8ff; background: linear-gradient(140deg, #124763, #0b2c46); box-shadow: inset 0 0 0 1px rgba(52, 216, 255, .25), 0 8px 20px rgba(0, 170, 220, .12); color: #e6f9ff; }
+.stage span { font-size: 11px; }
+.stage strong { font-size: 20px; color: #ecf9ff; font-variant-numeric: tabular-nums; }
+.list-heading { margin-top: 4px; }
+.cell-main { color: #e5f7ff; font-weight: 600; }
+.cell-sub { margin-top: 3px; color: #6d90a6; font-size: 11px; }
+.status-pill { display: inline-flex; padding: 2px 9px; border-radius: 10px; font-size: 11px; line-height: 18px; white-space: nowrap; }
+.status-pill.is-pending { color: #ffcf5c; background: rgba(255, 207, 92, .13); }
+.status-pill.is-approved { color: #63c8ff; background: rgba(99, 200, 255, .13); }
+.status-pill.is-dispatched { color: #8cb4ff; background: rgba(91, 140, 255, .13); }
+.status-pill.is-processing { color: #ffbf83; background: rgba(255, 157, 77, .15); }
+.status-pill.is-done { color: #46e2a8; background: rgba(70, 226, 168, .13); }
+.status-pill.is-closed { color: #9fb6c6; background: rgba(127, 157, 177, .13); }
+.status-pill.is-rejected { color: #ff8b9c; background: rgba(255, 95, 120, .14); }
+.meter { display: flex; align-items: center; gap: 10px; }
+.meter__track { flex: 1; height: 6px; border-radius: 3px; overflow: hidden; background: #123049; }
+.meter__track span { display: block; height: 100%; border-radius: 3px; background: linear-gradient(90deg, #2ecdf5, #4cd6a3); }
+.meter b { color: #bcd9e8; font-size: 11px; font-weight: 600; white-space: nowrap; }
+.priority-tag { display: inline-flex; padding: 2px 9px; border-radius: 10px; font-size: 11px; line-height: 18px; white-space: nowrap; }
+.priority-tag.is-urgent { color: #ff8b9c; background: rgba(255, 95, 120, .15); }
+.priority-tag.is-high { color: #ffbf83; background: rgba(255, 157, 77, .15); }
+.priority-tag.is-normal { color: #8cb4ff; background: rgba(91, 140, 255, .13); }
+.priority-tag.is-low { color: #9fb6c6; background: rgba(127, 157, 177, .13); }
+.deadline { color: #b6d0df; font-size: 12px; font-variant-numeric: tabular-nums; }
+.deadline.is-overdue { color: #ff7b8e; font-weight: 600; }
+.overdue-hint { margin-top: 3px; color: #ff7b8e; font-size: 10px; }
+.timeline-head { display: flex; align-items: baseline; gap: 10px; margin-bottom: 14px; padding-bottom: 10px; border-bottom: 1px solid #21445f; }
+.timeline-head b { color: #e5f7ff; font-size: 13px; }
+.timeline-head span { color: #7c9cb0; font-size: 12px; }
+.timeline-title { color: #d7eef9; font-size: 12px; }
+.timeline-note { margin: 4px 0 0; }
+@media (max-width: 1100px) {
+  .order-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .stage-flow { flex-wrap: wrap; }
+  .stage { flex: 1 1 30%; min-width: 120px; }
+  .stage:not(:last-child):after { display: none; }
+}
+@media (max-width: 760px) {
+  .order-stats { grid-template-columns: 1fr; }
+  .stage { flex: 1 1 45%; }
+}
+</style>
