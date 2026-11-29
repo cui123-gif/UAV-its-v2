@@ -2,6 +2,7 @@
 from functools import lru_cache
 from pathlib import Path
 
+from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 BASE_DIR = Path(__file__).resolve().parents[2]  # backend/
@@ -21,6 +22,7 @@ class Settings(BaseSettings):
     )
 
     jwt_secret: str = "dev-only-change-me"
+    bootstrap_admin_password: str = ""
     jwt_access_expire_min: int = 120
     jwt_refresh_expire_days: int = 7
 
@@ -42,6 +44,15 @@ class Settings(BaseSettings):
     demo_reviewer_password: str = ""
     demo_decision_password: str = ""
     demo_viewer_password: str = ""
+
+    @model_validator(mode="after")
+    def validate_production_credentials(self):
+        if self.app_env.strip().lower() == "prod":
+            if len(self.jwt_secret) < 32 or self.jwt_secret == "dev-only-change-me":
+                raise ValueError("生产环境必须设置至少 32 字符的 JWT_SECRET")
+            if "uavits_dev_2026" in self.database_url:
+                raise ValueError("生产环境不能使用开发数据库口令")
+        return self
 
     @property
     def demo_login_available(self) -> bool:

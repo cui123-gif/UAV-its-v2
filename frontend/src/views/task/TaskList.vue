@@ -56,7 +56,7 @@
       </div>
       <div v-if="loadError" class="crud-error">任务加载失败 <el-button link type="primary" @click="load">重试</el-button></div>
       <div class="toolbar business-toolbar">
-        <el-select v-model="status" clearable placeholder="状态筛选" style="width:140px" @change="load">
+        <el-select v-model="status" clearable placeholder="状态筛选" style="width:140px" @change="reloadFirstPage">
           <el-option v-for="s in STATUS" :key="s.value" :label="s.label" :value="s.value" />
         </el-select>
         <el-button v-if="canWrite" type="primary" :icon="Plus" @click="openForm()">新建任务</el-button>
@@ -121,7 +121,13 @@
           </div>
         </template>
       </el-table>
-      <div class="business-panel__footer">显示 {{ rows.length }} 条任务 <span>状态由实际工作流更新</span></div>
+      <div class="business-panel__footer">
+        显示 {{ rows.length }} 条任务 · 共 {{ total }} 条
+        <span>状态由实际工作流更新</span>
+        <el-pagination v-model:current-page="page" v-model:page-size="pageSize" :total="total"
+                       :page-sizes="PAGE_SIZE_OPTIONS" layout="sizes, prev, pager, next"
+                       @current-change="load" @size-change="reloadFirstPage" />
+      </div>
     </section>
 
     <el-dialog v-model="visible" title="新建巡检任务" width="520px">
@@ -159,6 +165,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { Plus, Refresh } from '@element-plus/icons-vue'
 import { devicesApi, roadsApi, routesApi, tasksApi } from '@/api/business'
 import { useAuthStore } from '@/stores/auth'
+import { DEFAULT_PAGE_SIZE, PAGE_SIZE_OPTIONS, normalizeListResponse } from '@/utils/pagination'
 
 const auth = useAuthStore()
 const STATUS = [
@@ -176,6 +183,9 @@ const ALLOWED = {
   paused: ['resume', 'cancel'], completed: [], aborted: [], cancelled: [],
 }
 const rows = ref([])
+const total = ref(0)
+const page = ref(1)
+const pageSize = ref(DEFAULT_PAGE_SIZE)
 const loading = ref(false)
 const loadError = ref(false)
 const status = ref('')
@@ -199,7 +209,7 @@ const routeMap = computed(() => {
 const stats = computed(() => {
   const list = rows.value
   return {
-    total: list.length,
+    total: total.value,
     running: list.filter((r) => r.status === 'running').length,
     completed: list.filter((r) => r.status === 'completed').length,
     attention: list.filter((r) => r.status === 'paused' || r.status === 'aborted').length,
@@ -243,9 +253,28 @@ function execRange(row) {
 
 async function load() {
   loading.value = true
-  try { rows.value = await tasksApi.list(status.value ? { status: status.value } : undefined); loadError.value = false }
-  catch { loadError.value = true; rows.value = [] }
-  finally { loading.value = false }
+  try {
+    const params = { page: page.value, page_size: pageSize.value }
+    if (status.value) params.status = status.value
+    const result = normalizeListResponse(await tasksApi.list(params))
+    rows.value = result.items
+    total.value = result.total
+    if (result.paginated && result.pages > 0 && page.value > result.pages) {
+      page.value = result.pages
+      loading.value = false
+      return load()
+    }
+    loadError.value = false
+  } catch {
+    loadError.value = true
+    rows.value = []
+    total.value = 0
+  } finally { loading.value = false }
+}
+
+function reloadFirstPage() {
+  page.value = 1
+  load()
 }
 
 function openForm() {
@@ -290,9 +319,9 @@ async function onAction(row, action) {
 onMounted(async () => {
   await load()
   const results = await Promise.allSettled([roadsApi.list(), routesApi.list(), devicesApi.list()])
-  roads.value = results[0].status === 'fulfilled' ? results[0].value : []
-  routes.value = results[1].status === 'fulfilled' ? results[1].value : []
-  devices.value = results[2].status === 'fulfilled' ? results[2].value : []
+  roads.value = results[0].status === 'fulfilled' ? normalizeListResponse(results[0].value).items : []
+  routes.value = results[1].status === 'fulfilled' ? normalizeListResponse(results[1].value).items : []
+  devices.value = results[2].status === 'fulfilled' ? normalizeListResponse(results[2].value).items : []
 })
 </script>
 

@@ -1,4 +1,4 @@
-"""任务状态机：非法流转直接拒绝（由调用方返回 422）。"""
+"""任务状态机：非法流转由调用方映射为 409 冲突。"""
 from app.core.constants import TASK_TRANSITIONS
 
 
@@ -6,6 +6,7 @@ class IllegalTransition(Exception):
     def __init__(self, status: str, action: str):
         self.status = status
         self.action = action
+        self.allowed_actions = allowed_actions(status)
         super().__init__(f"任务当前状态 {status} 不允许执行 {action}")
 
 

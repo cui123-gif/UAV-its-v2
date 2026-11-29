@@ -84,9 +84,11 @@ class Image(Base, IdMixin, TimeMixin):
     meta_raw: Mapped[str | None] = mapped_column(Text)
 
     def to_dict(self) -> dict:
+        from app.services.media_access import signed_image_url
+
         return {
             "id": self.id, "task_id": self.task_id, "filename": self.filename,
-            "storage_path": self.storage_path, "url": f"/uploads/{self.storage_path}",
+            "storage_path": self.storage_path, "url": signed_image_url(self.storage_path),
             "format": self.format, "size_bytes": self.size_bytes,
             "width": self.width, "height": self.height,
             "shoot_time": self.shoot_time.isoformat() if self.shoot_time else None,

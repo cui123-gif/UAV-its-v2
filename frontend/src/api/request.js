@@ -3,6 +3,16 @@ import { ElMessage } from 'element-plus'
 
 const request = axios.create({ baseURL: '/api', timeout: 20000 })
 
+export function formatApiError(detail) {
+  if (typeof detail === 'string') return detail
+  if (detail && typeof detail === 'object') {
+    const message = detail.message || detail.detail || '请求失败'
+    const allowed = Array.isArray(detail.allowed_actions) ? detail.allowed_actions : []
+    return allowed.length ? `${message}（允许：${allowed.join('、')}）` : message
+  }
+  return '请求失败'
+}
+
 export const tokenStore = {
   get: () => localStorage.getItem('uav_access') || '',
   set: (t) => localStorage.setItem('uav_access', t),
@@ -28,7 +38,7 @@ request.interceptors.response.use(
   (res) => res.data,
   async (err) => {
     const status = err.response?.status
-    const detail = err.response?.data?.detail || err.message || '请求失败'
+    const detail = formatApiError(err.response?.data?.detail || err.message)
     const cfg = err.config || {}
 
     // access 过期：用 refresh 换一对新令牌后重放一次

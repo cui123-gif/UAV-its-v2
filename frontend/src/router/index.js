@@ -1,5 +1,6 @@
 import { createRouter, createWebHistory } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
+import { tokenStore } from '@/api'
 
 const routes = [
   { path: '/login', name: 'login', component: () => import('@/views/login/LoginView.vue'), meta: { public: true } },
@@ -36,13 +37,14 @@ const router = createRouter({ history: createWebHistory(), routes })
 
 export async function authorizeRoute(to, auth) {
   if (to.meta.public) return true
-  if (!auth.isLogin || !auth.perms.length) {
-    if (!localStorage.getItem('uav_access')) return { name: 'login' }
-    try {
-      await auth.loadMe()
-    } catch {
-      return { name: 'login' }
-    }
+  if (!tokenStore.get()) return { name: 'login' }
+  try {
+    await auth.loadMe()
+  } catch {
+    tokenStore.clear()
+    auth.user = null
+    auth.perms = []
+    return { name: 'login' }
   }
   if (to.meta.roles && !to.meta.roles.includes(auth.role)) return { name: '403' }
   return true

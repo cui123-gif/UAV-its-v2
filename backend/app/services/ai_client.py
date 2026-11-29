@@ -19,14 +19,24 @@ def health() -> dict:
         return r.json()
 
 
-def detect_image(storage_abs_path: str, conf: float = 0.35, iou: float = 0.45) -> list[dict]:
+def detect_image(storage_abs_path: str, conf: float | None = None, iou: float = 0.45) -> list[dict]:
     """对单张影像做推理，返回 detections 列表：[{cls, conf, bbox:[x,y,w,h], category}]。"""
     with open(storage_abs_path, "rb") as f:
-        files = {"file": (storage_abs_path.split("/")[-1], f.read())}
+        data = f.read()
+    return detect_jpeg(data, conf=conf, iou=iou)
+
+
+def _threshold_params(conf: float | None, iou: float) -> dict:
+    return {"iou": iou} if conf is None else {"conf": conf, "iou": iou}
+
+
+def detect_jpeg(data: bytes, conf: float | None = None, iou: float = 0.45) -> list[dict]:
+    """Send an encoded video frame directly, without a temporary disk file."""
     try:
         with httpx.Client(timeout=TIMEOUT, trust_env=False) as c:
             r = c.post(f"{settings.ai_service_url}/detect",
-                       files=files, data={"conf": conf, "iou": iou})
+                       files={"file": ("frame.jpg", data, "image/jpeg")},
+                       data=_threshold_params(conf, iou))
     except httpx.RequestError as e:
         raise HTTPException(503, f"AI 推理服务不可达：{e}") from e
     if r.status_code == 503:
@@ -34,3 +44,36 @@ def detect_image(storage_abs_path: str, conf: float = 0.35, iou: float = 0.45) -
     if r.status_code >= 400:
         raise HTTPException(r.status_code, f"推理失败：{r.text[:200]}")
     return r.json().get("detections", [])
+
+
+def detect_jpegs(frames: list[bytes], conf: float | None = None,
+                 iou: float = 0.45, client: httpx.Client | None = None) -> list[list[dict]]:
+    """Detect an ordered batch of video frames in one internal request."""
+    if not 1 <= len(frames) <= 8:
+        raise ValueError("video batch must contain 1 to 8 frames")
+    files = [("files", (f"frame-{index}.jpg", frame, "image/jpeg"))
+             for index, frame in enumerate(frames)]
+    params = _threshold_params(conf, iou)
+    try:
+        if client is None:
+            with video_client() as one_shot_client:
+                response = one_shot_client.post(f"{settings.ai_service_url}/detect-batch", files=files,
+                                                data=params)
+        else:
+            response = client.post(f"{settings.ai_service_url}/detect-batch", files=files,
+                                   data=params)
+    except httpx.RequestError as exc:
+        raise HTTPException(503, f"AI 推理服务不可达：{exc}") from exc
+    if response.status_code == 503:
+        raise HTTPException(503, response.json().get("detail", "模型未加载，无法执行检测"))
+    if response.status_code >= 400:
+        raise HTTPException(response.status_code, f"批量推理失败：{response.text[:200]}")
+    results = response.json().get("results")
+    if not isinstance(results, list) or len(results) != len(frames):
+        raise HTTPException(503, "批量推理返回的帧数不匹配")
+    return results
+
+
+def video_client() -> httpx.Client:
+    """Keep one local HTTP connection alive for an entire video job."""
+    return httpx.Client(timeout=TIMEOUT, trust_env=False)

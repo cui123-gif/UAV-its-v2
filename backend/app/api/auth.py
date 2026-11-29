@@ -83,17 +83,19 @@ def demo_login(body: DemoLoginIn, request: Request, db: Session = Depends(get_db
 
 @router.post("/refresh", response_model=TokenOut)
 def refresh(body: RefreshIn, request: Request, db: Session = Depends(get_db)):
-    rec = db.query(RefreshToken).filter(
-        RefreshToken.token_hash == sha256_hex(body.refresh_token)
-    ).first()
-    if not rec or rec.revoked:
-        raise HTTPException(401, "刷新令牌无效，请重新登录")
-    if rec.expires_at.replace(tzinfo=timezone.utc) < datetime.now(timezone.utc):
-        raise HTTPException(401, "刷新令牌已过期，请重新登录")
+    token_hash = sha256_hex(body.refresh_token)
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    claimed = db.query(RefreshToken).filter(
+        RefreshToken.token_hash == token_hash,
+        RefreshToken.revoked.is_(False),
+        RefreshToken.expires_at > now,
+    ).update({RefreshToken.revoked: True}, synchronize_session=False)
+    if claimed != 1:
+        raise HTTPException(401, "刷新令牌无效或已过期，请重新登录")
+    rec = db.query(RefreshToken).filter(RefreshToken.token_hash == token_hash).first()
     user = db.get(User, rec.user_id)
     if not user or user.status != "active":
         raise HTTPException(401, "用户不存在或已停用")
-    rec.revoked = True  # 旋转刷新：旧令牌作废
     access, new_refresh = _issue_tokens(db, user, request.client.host if request.client else None)
     db.commit()
     return TokenOut(
@@ -103,16 +105,17 @@ def refresh(body: RefreshIn, request: Request, db: Session = Depends(get_db)):
 
 
 @router.post("/logout")
-def logout(body: RefreshIn, user: User = Depends(get_current_user),
-           db: Session = Depends(get_db)):
+def logout(body: RefreshIn, request: Request, db: Session = Depends(get_db)):
+    """凭 refresh token 登出，不强制要求 access token（access 可能已过期）。"""
     rec = db.query(RefreshToken).filter(
         RefreshToken.token_hash == sha256_hex(body.refresh_token),
-        RefreshToken.user_id == user.id,
+        RefreshToken.revoked.is_(False),
     ).first()
+    user = db.get(User, rec.user_id) if rec else None
     if rec:
         rec.revoked = True
         db.commit()
-    write_audit(db, user, "logout", user.username)
+    write_audit(db, user, "logout", user.username if user else "", request=request)
     return {"ok": True}
 
 

@@ -4,6 +4,7 @@ from pydantic import BaseModel
 from sqlalchemy import desc
 from sqlalchemy.orm import Session
 
+from app.api.pagination import page_params, page_payload
 from app.core.deps import get_current_user, require_perm
 from app.db import get_db
 from app.models import Detection, Image, Review
@@ -23,13 +24,14 @@ class ReviewIn(BaseModel):
 
 
 @router.get("")
-def list_reviews(detection_id: int | None = None, db: Session = Depends(get_db),
+def list_reviews(detection_id: int | None = None, params=Depends(page_params),
+                 db: Session = Depends(get_db),
                  user=Depends(require_perm("review:write"))):
     q = db.query(Review)
     if detection_id:
         q = q.filter(Review.detection_id == detection_id)
-    rows = q.order_by(desc(Review.id)).limit(300).all()
-    return [r.to_dict() for r in rows]
+    return page_payload(q.order_by(desc(Review.id)), params,
+                        lambda rows: [r.to_dict() for r in rows], legacy_limit=300)
 
 
 @router.post("")
@@ -74,18 +76,18 @@ def create_review(body: ReviewIn, request: Request, db: Session = Depends(get_db
         comment=body.comment,
     )
     db.add(rec)
-    db.commit()
     write_audit(db, user, f"review:{body.action}", f"detection#{d.id}",
                 {"before": before, "after": after}, request)
     return rec.to_dict()
 
 
 @router.get("/queue")
-def queue(level: int | None = None, db: Session = Depends(get_db),
-          user=Depends(require_perm("review:write"))):
+def queue(level: int | None = None, params=Depends(page_params),
+          db: Session = Depends(get_db), user=Depends(require_perm("review:write"))):
     """待复核队列：按危害等级降序，供复核工作台使用。"""
     q = db.query(Detection).filter(Detection.review_status == "pending")
     if level:
         q = q.filter(Detection.level == level)
-    rows = q.order_by(Detection.level.desc(), Detection.id).limit(200).all()
-    return [d.to_dict(db.get(Image, d.image_id)) for d in rows]
+    return page_payload(q.order_by(Detection.level.desc(), Detection.id), params,
+                        lambda rows: [d.to_dict(db.get(Image, d.image_id)) for d in rows],
+                        legacy_limit=200)

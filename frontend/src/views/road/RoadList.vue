@@ -87,6 +87,9 @@
             </div>
           </template>
         </el-table-column>
+        <el-table-column label="线形点数" width="100">
+          <template #default="{ row }">{{ row.geometry_points == null ? '—' : row.geometry_points }}</template>
+        </el-table-column>
         <el-table-column label="桩号区间" width="190">
           <template #default="{ row }">
             <span class="stake">{{ row.start_stake || '—' }} ~ {{ row.end_stake || '—' }}</span>
@@ -171,6 +174,8 @@ const fields = [
   { prop: 'start_stake', label: '起点桩号' },
   { prop: 'end_stake', label: '终点桩号' },
   { prop: 'length_km', label: '里程(km)', type: 'number' },
+  { prop: 'geometry', label: '路段线形', type: 'json',
+    placeholder: '粘贴 GeoJSON LineString，坐标顺序为 [经度, 纬度]（WGS-84）' },
   { prop: 'region', label: '所属区域' },
   { prop: 'status', label: '状态', type: 'select', options: [
     { value: 'in_use', label: '在用' }, { value: 'disabled', label: '停用' }] },

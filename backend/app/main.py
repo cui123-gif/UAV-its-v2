@@ -3,15 +3,15 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
-from fastapi.staticfiles import StaticFiles
 
 from app.api import (
-    ai, assessments, auth, base, dashboard, detections, images, meta, orders,
+    ai, assessments, auth, base, dashboard, detections, images, media, meta, orders,
     report, reviews, system, tasks, users, video_inspections,
 )
 from app.core.config import get_settings
 from app.db import Base, SessionLocal, engine
 from app.seed import seed
+from app.services.log_retention import purge_expired
 from app.services.video_inspection import recover_interrupted_jobs
 
 settings = get_settings()
@@ -19,12 +19,14 @@ settings = get_settings()
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # 开发期建表；生产环境建议改由 Alembic 迁移管理
-    Base.metadata.create_all(bind=engine)
+    # 生产结构由 alembic upgrade head 管理，应用不再隐式建表
+    if settings.app_env.strip().lower() != "prod":
+        Base.metadata.create_all(bind=engine)
     db = SessionLocal()
     try:
         seed(db)
         recover_interrupted_jobs(db)
+        purge_expired(db)  # 审计日志按 log_retention_months 滚动清理
     finally:
         db.close()
     yield
@@ -59,4 +61,4 @@ for r in (auth.router, users.router, meta.router, dashboard.router, ai.router,
           system.router, report.router, video_inspections.router):
     app.include_router(r, prefix="/api")
 
-app.mount("/uploads", StaticFiles(directory=str(settings.upload_path)), name="uploads")
+app.include_router(media.router)

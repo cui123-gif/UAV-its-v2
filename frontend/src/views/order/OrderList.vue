@@ -6,35 +6,35 @@
         <h1>养护工单</h1>
         <p>从病害评估到处置闭环，跟踪工单审批、派发、处理与完工进度，超期工单及时预警。</p>
       </div>
-      <div class="business-hero__count"><strong>{{ rows.length }}</strong><span>工单</span></div>
+      <div class="business-hero__count"><strong>{{ total }}</strong><span>工单</span></div>
     </header>
 
     <div class="business-stats order-stats">
       <div>
         <span>工单总数</span>
         <strong>{{ stats.total }}</strong>
-        <small>当前全部工单</small>
+        <small>当前筛选工单</small>
       </div>
       <div>
         <span>进行中</span>
         <strong>{{ stats.active }}</strong>
-        <small>已派发与处理中</small>
+        <small>当前页已派发与处理中</small>
       </div>
       <div>
         <span>已完成</span>
         <strong>{{ stats.finished }}</strong>
-        <small>已完工与已关闭</small>
+        <small>当前页已完工与已关闭</small>
       </div>
       <div>
         <span>超期</span>
         <strong class="danger-text">{{ stats.overdue }}</strong>
-        <small>已过截止时间且未完工</small>
+        <small>当前页已过截止时间且未完工</small>
       </div>
     </div>
 
     <section class="business-panel">
       <div class="business-panel__heading">
-        <div><h2>流转阶段</h2><p>按工单状态顺序展示数量，点击阶段筛选，再次点击取消筛选</p></div>
+        <div><h2>流转阶段</h2><p>按工单状态顺序展示当前页数量，点击阶段筛选，再次点击取消筛选</p></div>
         <span class="dist-total">{{ status ? `当前筛选：${statusLabel(status)}` : '当前未筛选' }}</span>
       </div>
 
@@ -50,10 +50,10 @@
         <div><h2>工单列表</h2><p>审批、派发、处理与关闭均在操作列推进</p></div>
       </div>
       <div class="toolbar business-toolbar">
-        <el-select v-model="status" clearable placeholder="状态" style="width:140px">
+        <el-select v-model="status" clearable placeholder="状态" style="width:140px" @change="reloadFirstPage">
           <el-option v-for="s in STAGES" :key="s" :label="statusLabel(s)" :value="s" />
         </el-select>
-        <el-checkbox v-model="overdue">仅看超期</el-checkbox>
+        <el-checkbox v-model="overdue" @change="reloadFirstPage">仅看超期</el-checkbox>
         <el-button v-if="auth.can('order:manage')" type="primary" :icon="Plus" @click="openCreate">新建工单</el-button>
         <el-button :icon="Refresh" @click="load">刷新</el-button>
       </div>
@@ -117,6 +117,12 @@
         </template>
       </el-table>
       <div class="business-panel__footer">显示 {{ displayRows.length }} 条工单 <span>超期按截止日期与当前时间比较</span></div>
+      <div class="list-pager">
+        <span class="muted">共 {{ total }} 张工单</span>
+        <el-pagination v-model:current-page="page" v-model:page-size="pageSize" :total="total"
+                       :page-sizes="PAGE_SIZE_OPTIONS" layout="sizes, prev, pager, next"
+                       @current-change="load" @size-change="reloadFirstPage" />
+      </div>
     </section>
 
     <el-dialog v-model="createVisible" title="新建养护工单" width="min(520px, 94vw)">
@@ -124,8 +130,9 @@
         <el-form-item label="工单标题" required>
           <el-input v-model="form.title" placeholder="简要描述处置事项" />
         </el-form-item>
-        <el-form-item label="关联病害">
-          <el-input v-model.number="form.detection_id" type="number" placeholder="填写检测结果 ID（可留空）" />
+        <el-form-item label="关联检测ID" required>
+          <el-input v-model.number="form.detection_id" type="number" placeholder="必填，来源于已产生的检测结果" />
+          <div class="muted" style="font-size:12px;line-height:1.5">工单必须绑定检测记录，以保证病害位置与处置过程可追溯</div>
         </el-form-item>
         <el-form-item label="优先级">
           <el-select v-model="form.priority" style="width:100%">
@@ -172,9 +179,13 @@ import { ElMessage } from 'element-plus'
 import { Plus, Refresh } from '@element-plus/icons-vue'
 import { ordersApi } from '@/api/business'
 import { useAuthStore } from '@/stores/auth'
+import { DEFAULT_PAGE_SIZE, PAGE_SIZE_OPTIONS, normalizeListResponse } from '@/utils/pagination'
 
 const auth = useAuthStore()
 const rows = ref([])
+const total = ref(0)
+const page = ref(1)
+const pageSize = ref(DEFAULT_PAGE_SIZE)
 const loading = ref(false)
 const loadError = ref(false)
 const status = ref('')
@@ -241,7 +252,7 @@ function isOverdue(row) {
 }
 
 const stats = computed(() => ({
-  total: rows.value.length,
+  total: total.value,
   active: rows.value.filter((r) => ['dispatched', 'processing'].includes(r.status)).length,
   finished: rows.value.filter((r) => ['done', 'closed'].includes(r.status)).length,
   overdue: rows.value.filter((r) => isOverdue(r)).length,
@@ -259,6 +270,7 @@ const progressPercent = (row) => PROGRESS[row.status] ?? 0
 
 function toggleStage(s) {
   status.value = status.value === s ? '' : s
+  reloadFirstPage()
 }
 
 function formatTime(value) {
@@ -272,14 +284,30 @@ function formatTime(value) {
 async function load() {
   loading.value = true
   try {
-    rows.value = await ordersApi.list()
+    const p = { page: page.value, page_size: pageSize.value }
+    if (status.value) p.status = status.value
+    if (overdue.value) p.overdue = true
+    const result = normalizeListResponse(await ordersApi.list(p))
+    rows.value = result.items
+    total.value = result.total
+    if (result.paginated && result.pages > 0 && page.value > result.pages) {
+      page.value = result.pages
+      await load()
+      return
+    }
     loadError.value = false
   } catch {
     rows.value = []
+    total.value = 0
     loadError.value = true
   } finally {
     loading.value = false
   }
+}
+
+function reloadFirstPage() {
+  page.value = 1
+  load()
 }
 
 function openCreate() {
@@ -292,17 +320,18 @@ function openCreate() {
 
 async function submitCreate() {
   if (!form.title || !form.title.trim()) return ElMessage.warning('请填写标题')
+  if (!form.detection_id) return ElMessage.warning('请填写关联检测ID')
   try {
     await ordersApi.create({
       ...form,
       title: form.title.trim(),
-      detection_id: form.detection_id || null,
+      detection_id: Number(form.detection_id),
       est_cost: form.est_cost === '' ? null : form.est_cost,
     })
     ElMessage.success('工单已创建，待审批')
     createVisible.value = false
     load()
-  } catch { /* 请求层已提示错误 */ }
+  } catch { /* 请求层展示具体错误，保留表单供修改 */ }
 }
 
 async function showTimeline(row) {
@@ -321,8 +350,8 @@ async function onAction(row, action) {
   try {
     await ordersApi.action(row.id, { action, note: ACTION_LABEL[action] })
     ElMessage.success(`已执行：${ACTION_LABEL[action]}`)
-    load()
-  } catch { /* 请求层已提示错误 */ }
+  } catch { /* 409 等冲突由请求层提示 */ }
+  load()
 }
 
 onMounted(load)
@@ -367,6 +396,7 @@ onMounted(load)
 .timeline-head span { color: #7c9cb0; font-size: 12px; }
 .timeline-title { color: #d7eef9; font-size: 12px; }
 .timeline-note { margin: 4px 0 0; }
+.list-pager { display: flex; justify-content: space-between; align-items: center; margin-top: 12px; }
 @media (max-width: 1100px) {
   .order-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .stage-flow { flex-wrap: wrap; }

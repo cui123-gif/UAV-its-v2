@@ -12,6 +12,14 @@ vi.mock('@/api/business', () => ({
 
 import AiAssistant from './AiAssistant.vue'
 
+async function openAssistant(wrapper) {
+  await wrapper.get('[aria-label="打开小路 AI 助手"]').trigger('pointerdown', {
+    button: 0, clientX: 100, clientY: 100,
+  })
+  window.dispatchEvent(new Event('pointerup'))
+  await flushPromises()
+}
+
 describe('AiAssistant', () => {
   beforeEach(() => {
     localStorage.clear(); vi.clearAllMocks()
@@ -23,8 +31,7 @@ describe('AiAssistant', () => {
 
   it('opens globally, shows service status and renders sanitized Markdown', async () => {
     const wrapper = mount(AiAssistant, { props: { userId: 7, canReport: true } })
-    await wrapper.get('[aria-label="打开小路 AI 助手"]').trigger('click')
-    await flushPromises()
+    await openAssistant(wrapper)
     expect(wrapper.text()).toContain('小路')
     expect(wrapper.text()).toContain('deepseek-chat')
     expect(wrapper.text()).toContain('视觉模型在线')
@@ -40,7 +47,7 @@ describe('AiAssistant', () => {
 
   it('supports report generation only for permitted roles and can clear/minimize history', async () => {
     const wrapper = mount(AiAssistant, { props: { userId: 8, canReport: true } })
-    await wrapper.get('[aria-label="打开小路 AI 助手"]').trigger('click'); await flushPromises()
+    await openAssistant(wrapper)
     expect(wrapper.find('[data-action="report"]').exists()).toBe(true)
     await wrapper.get('[data-action="report"]').trigger('click'); await flushPromises()
     expect(report).toHaveBeenCalledWith({ task_id: 9, instruction: '生成结构化巡检研判报告' })
@@ -51,14 +58,14 @@ describe('AiAssistant', () => {
     expect(wrapper.find('.ai-assistant__panel').exists()).toBe(false)
 
     const viewer = mount(AiAssistant, { props: { userId: 10, canReport: false } })
-    await viewer.get('[aria-label="打开小路 AI 助手"]').trigger('click'); await flushPromises()
+    await openAssistant(viewer)
     expect(viewer.find('[data-action="report"]').exists()).toBe(false)
   })
 
   it('disables sending when the server model is not configured', async () => {
     status.mockResolvedValue({ llm: { enabled: false, configured: false, model: 'deepseek-chat' }, vision: { status: 'offline' } })
     const wrapper = mount(AiAssistant, { props: { userId: 11, canReport: false } })
-    await wrapper.get('[aria-label="打开小路 AI 助手"]').trigger('click'); await flushPromises()
+    await openAssistant(wrapper)
     expect(wrapper.text()).toContain('企业大模型未配置')
     expect(wrapper.get('[aria-label="发送消息"]').attributes('disabled')).toBeDefined()
   })
@@ -70,7 +77,7 @@ describe('AiAssistant', () => {
       { role: 'user', content: '丙'.repeat(4000), ts: 3 },
     ]))
     const wrapper = mount(AiAssistant, { props: { userId: 12, canReport: false } })
-    await wrapper.get('[aria-label="打开小路 AI 助手"]').trigger('click'); await flushPromises()
+    await openAssistant(wrapper)
     await wrapper.get('textarea').setValue('新的问题')
     await wrapper.get('[aria-label="发送消息"]').trigger('click'); await flushPromises()
 

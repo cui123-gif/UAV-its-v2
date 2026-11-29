@@ -3,9 +3,6 @@
 无权重时 ai-client 抛 503，本层记录失败状态但不伪造结果。
 """
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from datetime import datetime
-
-from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
@@ -21,11 +18,13 @@ CLS_TO_KEY = {v["cls"]: k for k, v in CATEGORIES.items()}
 
 def save_detections(db: Session, image: Image, raw: list[dict], *, commit: bool = True) -> list[Detection]:
     """把 ai-service 返回的原始结果落库（主线程调用，避免多线程共享会话）。"""
-    mv = db.query(ModelVersion).filter(ModelVersion.is_active == 1).first()
+    digests = {row["model_sha256"] for row in raw if row.get("model_sha256")}
+    versions = dict(db.query(ModelVersion.artifact_sha256, ModelVersion.id)
+                    .filter(ModelVersion.artifact_sha256.in_(digests)).all()) if digests else {}
     image.detect_status = "detecting"
     db.flush()
 
-    saved: list[dict] = []
+    saved: list[Detection] = []
     for d in raw:
         cls = d.get("cls", "")
         key = CLS_TO_KEY.get(cls)
@@ -34,7 +33,9 @@ def save_detections(db: Session, image: Image, raw: list[dict], *, commit: bool 
         det = Detection(
             image_id=image.id,
             task_id=image.task_id,
-            model_version_id=mv.id if mv else None,
+            model_version_id=versions.get(d.get("model_sha256")),
+            source_model_id=d.get("model_id"),
+            source_model_sha256=d.get("model_sha256"),
             category=cat,
             cls=cls,
             conf=d.get("conf"),
@@ -52,7 +53,7 @@ def save_detections(db: Session, image: Image, raw: list[dict], *, commit: bool 
     return saved
 
 
-def detect_one(db: Session, image: Image, conf: float = 0.35, iou: float = 0.45) -> list[dict]:
+def detect_one(db: Session, image: Image, conf: float | None = None, iou: float = 0.45) -> list[dict]:
     """对单张影像推理并落库；返回检测结果 dict 列表。"""
     image.detect_status = "detecting"
     db.commit()
@@ -60,7 +61,7 @@ def detect_one(db: Session, image: Image, conf: float = 0.35, iou: float = 0.45)
     return [d.to_dict() for d in save_detections(db, image, raw)]
 
 
-def detect_batch(db: Session, task: Task, conf: float = 0.35, iou: float = 0.45) -> dict:
+def detect_batch(db: Session, task: Task, conf: float | None = None, iou: float = 0.45) -> dict:
     """批量推理一个任务下所有未检测影像。返回统计，不伪造成功数。"""
     images = db.query(Image).filter(
         Image.task_id == task.id, Image.detect_status.in_(["undetected", "failed"])

@@ -52,6 +52,12 @@
         <el-date-picker v-model="dateRange" type="daterange" value-format="YYYY-MM-DD"
                         range-separator="~" start-placeholder="拍摄起" end-placeholder="拍摄止"
                         style="width:236px" />
+        <label v-if="canDetect" class="muted">
+          <span>单张检测置信度阈值</span>
+          <el-input-number v-model="confidence" aria-label="单张检测置信度阈值"
+                           placeholder="由模型设定" :controls="false"
+                           :min="0.01" :max="1" :step="0.01" :precision="2" style="width:115px;margin-left:6px" />
+        </label>
         <el-button :icon="Refresh" circle title="刷新" @click="load" />
         <div class="image-toolbar__right">
           <el-button-group>
@@ -102,7 +108,9 @@
         </el-table-column>
         <el-table-column label="操作" width="150" fixed="right">
           <template #default="{ row }">
-            <el-button v-if="auth.can('detect:trigger')" link type="primary" @click="onDetect(row)">检测</el-button>
+            <el-button v-if="canDetect && row.format !== 'MP4'" link type="primary"
+                       :disabled="row.detect_status === 'detecting' || detecting.has(row.id)"
+                       @click="onDetect(row)">检测</el-button>
             <el-button v-if="canWrite" link type="danger" @click="onDelete(row)">删除</el-button>
           </template>
         </el-table-column>
@@ -129,7 +137,9 @@
               <small>{{ row.format }} · {{ sizeText(row.size_bytes) }}</small>
               <small>{{ row.shoot_time || '拍摄时间未补录' }}</small>
               <div class="image-card__actions">
-                <button v-if="canDetect && row.format !== 'MP4'" type="button" @click="onDetect(row)">检测</button>
+                <button v-if="canDetect && row.format !== 'MP4'" type="button"
+                        :disabled="row.detect_status === 'detecting' || detecting.has(row.id)"
+                        @click="onDetect(row)">检测</button>
                 <button v-if="canWrite" type="button" class="is-danger" @click="onDelete(row)">删除</button>
               </div>
             </div>
@@ -223,6 +233,8 @@ const formatFilter = ref('')
 const gpsFilter = ref('')
 const dateRange = ref([])
 const loading = ref(false)
+const confidence = ref(null)
+const detecting = ref(new Set())
 const viewMode = ref('grid')
 
 const formats = computed(() => (
@@ -382,11 +394,19 @@ async function startUpload() {
 
 /* ---------------- 行操作 ---------------- */
 async function onDetect(row) {
+  if (detecting.value.has(row.id)) return
+  detecting.value.add(row.id)
   try {
-    const res = await detectionsApi.detectImage(row.id)
+    const params = confidence.value == null ? undefined : { conf: confidence.value }
+    const res = await detectionsApi.detectImage(row.id, params)
     ElMessage.success(`检出 ${res.detections?.length || 0} 个目标`)
-    load()
-  } catch { /* 503 提示由拦截器处理 */ }
+  } catch { /* 服务端错误由拦截器提示 */ } finally {
+    try {
+      await load()
+    } finally {
+      detecting.value.delete(row.id)
+    }
+  }
 }
 
 async function onDelete(row) {

@@ -26,6 +26,20 @@ class UserUpdate(BaseModel):
     org: str | None = None
     status: str | None = None
 
+    @field_validator("role")
+    @classmethod
+    def valid_role(cls, value: str | None) -> str | None:
+        if value is not None and value not in ROLES:
+            raise ValueError(f"角色必须是 {ROLES} 之一")
+        return value
+
+    @field_validator("status")
+    @classmethod
+    def valid_status(cls, value: str | None) -> str | None:
+        if value is not None and value not in {"active", "disabled"}:
+            raise ValueError("状态必须是 active 或 disabled")
+        return value
+
 
 class ResetPasswordIn(BaseModel):
     new_password: str = Field(min_length=8, max_length=128)

@@ -1,8 +1,9 @@
-"""影像接入：multipart 上传落盘（JPEG/TIFF/MP4，≤50MB，SHA-256 去重）。"""
+"""影像接入：multipart 上传落盘（JPEG/TIFF/MP4，大小上限取系统参数 image_max_mb，SHA-256 去重）。"""
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
 from sqlalchemy import desc
 from sqlalchemy.orm import Session
 
+from app.api.pagination import page_params, page_payload
 from app.core.deps import get_current_user, require_perm
 from app.db import get_db
 from app.models import Image, Task
@@ -14,13 +15,15 @@ router = APIRouter(prefix="/images", tags=["影像"])
 
 @router.get("")
 def list_images(task_id: int | None = None, detect_status: str = "",
-                db: Session = Depends(get_db), _u=Depends(get_current_user)):
+                params=Depends(page_params), db: Session = Depends(get_db),
+                _u=Depends(get_current_user)):
     q = db.query(Image)
     if task_id:
         q = q.filter(Image.task_id == task_id)
     if detect_status:
         q = q.filter(Image.detect_status == detect_status)
-    return [i.to_dict() for i in q.order_by(desc(Image.id)).limit(500).all()]
+    return page_payload(q.order_by(desc(Image.id)), params,
+                        lambda rows: [i.to_dict() for i in rows], legacy_limit=500)
 
 
 @router.post("")

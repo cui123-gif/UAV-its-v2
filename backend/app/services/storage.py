@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 from app.core.config import get_settings
 from app.core.constants import IMAGE_FORMATS
 from app.models import Image
+from app.services import params
 
 settings = get_settings()
 
@@ -21,14 +22,14 @@ settings = get_settings()
 EXT_TO_FORMAT = {ext: fmt for fmt, exts in IMAGE_FORMATS.items() for ext in exts}
 
 
-def _validate(file: UploadFile, data: bytes) -> str:
+def _validate(db: Session, file: UploadFile, data: bytes) -> str:
     suffix = Path(file.filename or "").suffix.lower()
     fmt = EXT_TO_FORMAT.get(suffix)
     if not fmt:
         raise HTTPException(400, f"不支持的文件格式 {suffix}，仅允许 JPEG/TIFF/MP4")
-    max_bytes = settings.image_max_mb * 1024 * 1024
-    if len(data) > max_bytes:
-        raise HTTPException(413, f"单文件大小超过 {settings.image_max_mb}MB 上限")
+    max_mb = int(params.number(db, "image_max_mb") or settings.image_max_mb)
+    if len(data) > max_mb * 1024 * 1024:
+        raise HTTPException(413, f"单文件大小超过 {max_mb}MB 上限（系统参数 image_max_mb）")
     if not data:
         raise HTTPException(400, "文件内容为空")
     return fmt
@@ -47,7 +48,7 @@ def save_upload(
     waypoint_index: int | None = None,
 ) -> Image:
     data = file.file.read()
-    fmt = _validate(file, data)
+    fmt = _validate(db, file, data)
 
     checksum = hashlib.sha256(data).hexdigest()
     exist = db.query(Image).filter(Image.checksum == checksum).first()

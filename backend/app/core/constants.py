@@ -42,6 +42,7 @@ CATEGORIES = {
     "A01": {"cls": "rock", "name": "落石", "category": "A", "category_name": "道路异物"},
     "A02": {"cls": "fallen_tree", "name": "倒伏树木", "category": "A", "category_name": "道路异物"},
     "A03": {"cls": "deposit", "name": "滑坡堆积", "category": "A", "category_name": "道路异物"},
+    "A04": {"cls": "other_obstacle", "name": "其他障碍物", "category": "A", "category_name": "道路异物"},
     "B01": {"cls": "water", "name": "积水", "category": "B", "category_name": "路面状态"},
     "B02": {"cls": "ice_snow", "name": "结冰积雪", "category": "B", "category_name": "路面状态"},
     "B03": {"cls": "surface_damage", "name": "路面损坏", "category": "B", "category_name": "路面状态"},
@@ -49,9 +50,25 @@ CATEGORIES = {
     "B05": {"cls": "transverse_crack", "name": "横向裂缝", "category": "B", "category_name": "路面状态"},
     "B06": {"cls": "alligator_crack", "name": "网裂", "category": "B", "category_name": "路面状态"},
     "B07": {"cls": "pothole", "name": "坑槽", "category": "B", "category_name": "路面状态"},
+    "B08": {"cls": "road_ice", "name": "结冰", "category": "B", "category_name": "路面状态"},
+    "B09": {"cls": "road_snow", "name": "积雪", "category": "B", "category_name": "路面状态"},
     "C01": {"cls": "slope_disease", "name": "边坡病害", "category": "C", "category_name": "边坡与隧道"},
     "C02": {"cls": "tunnel_disease", "name": "隧道病害", "category": "C", "category_name": "边坡与隧道"},
+    "C03": {"cls": "slope_collapse", "name": "边坡滑塌", "category": "C", "category_name": "边坡与隧道"},
+    "C04": {"cls": "unstable_rock", "name": "危岩", "category": "C", "category_name": "边坡与隧道"},
+    "C05": {"cls": "protective_net_damage", "name": "防护网破损", "category": "C", "category_name": "边坡与隧道"},
+    "C06": {"cls": "retaining_wall_damage", "name": "挡墙破损", "category": "C", "category_name": "边坡与隧道"},
+    "C07": {"cls": "tunnel_lining_crack", "name": "隧道衬砌裂缝", "category": "C", "category_name": "边坡与隧道"},
+    "C08": {"cls": "tunnel_portal_disease", "name": "隧道口病害", "category": "C", "category_name": "边坡与隧道"},
 }
+
+# cls -> 中文名（唯一映射来源，接口与聚合共用）
+CLS_NAMES = {item["cls"]: item["name"] for item in CATEGORIES.values()}
+
+
+def category_name(cls: str | None) -> str:
+    return CLS_NAMES.get(cls or "", cls or "")
+
 
 # cls -> 基线等级（初判用；最终以评估/复核为准）
 CLS_BASE_LEVEL = {
@@ -60,6 +77,9 @@ CLS_BASE_LEVEL = {
     "longitudinal_crack": 2, "transverse_crack": 2,
     "alligator_crack": 3, "pothole": 3,
     "slope_disease": 3, "tunnel_disease": 2,
+    "other_obstacle": 3, "road_ice": 3, "road_snow": 3, "slope_collapse": 3,
+    "unstable_rock": 4, "protective_net_damage": 3, "retaining_wall_damage": 3,
+    "tunnel_lining_crack": 2, "tunnel_portal_disease": 3,
 }
 
 # ---------------- 危害等级 ----------------

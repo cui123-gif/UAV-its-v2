@@ -80,6 +80,10 @@
         <el-select v-model="roadFilter" clearable placeholder="全部路段" class="route-side__filter">
           <el-option v-for="r in roads" :key="r.id" :label="r.name" :value="r.id" />
         </el-select>
+        <div class="route-side__tools">
+          <el-button v-if="canWrite" type="primary" :icon="MapLocation" @click="openPlanner()">在地图上规划航线</el-button>
+          <el-button :icon="OfficeBuilding" @click="router.push('/map')">地图看板</el-button>
+        </div>
 
         <div v-if="loadError" class="crud-error">
           航线数据加载失败 <el-button link type="primary" @click="load">重试</el-button>
@@ -117,9 +121,11 @@
               <h2>{{ activeRoute.name || '未命名航线' }}</h2>
               <p>{{ roadName(activeRoute.road_id) }}</p>
             </div>
-            <div v-if="canWrite" class="route-detail__actions">
-              <el-button size="small" :icon="Edit" @click="openForm(activeRoute)">编辑</el-button>
-              <el-button size="small" type="danger" plain :icon="Delete" @click="onDelete(activeRoute)">删除</el-button>
+            <div class="route-detail__actions">
+              <el-button v-if="canWrite" size="small" :icon="MapLocation" @click="openPlanner(activeRoute)">规划航点</el-button>
+              <el-button size="small" :icon="OfficeBuilding" @click="viewOnMap(activeRoute)">查看地图</el-button>
+              <el-button v-if="canWrite" size="small" :icon="Edit" @click="openForm(activeRoute)">编辑</el-button>
+              <el-button v-if="canWrite" size="small" type="danger" plain :icon="Delete" @click="onDelete(activeRoute)">删除</el-button>
             </div>
           </div>
 
@@ -209,20 +215,32 @@
         <el-button type="primary" :loading="saving" @click="submit">保存</el-button>
       </template>
     </el-dialog>
+
+    <el-dialog v-model="plannerVisible" :title="editing?.id ? `编辑航线航点 · ${editing.code || editing.id}` : '在地图上规划航线'"
+               width="min(1100px, 96vw)" top="5vh" @closed="editing = null">
+      <RoutePlanner v-if="plannerVisible" :route="editing" :roads="roads" :can-write="canWrite"
+                    @saved="onSaved" @canceled="plannerVisible = false" />
+      <template #footer><span class="route-dialog-tip">航点、里程与预计时长保存后由服务端统一重算</span></template>
+    </el-dialog>
   </div>
 </template>
 
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Delete, Edit, Plus, Refresh } from '@element-plus/icons-vue'
+import { Delete, Edit, MapLocation, OfficeBuilding, Plus, Refresh } from '@element-plus/icons-vue'
 import L from 'leaflet'
+import 'leaflet/dist/leaflet.css'
 import { prepareCrudPayload } from '@/components/crudForm'
+import RoutePlanner from '@/components/route/RoutePlanner.vue'
 import { roadsApi, routesApi } from '@/api/business'
 import { useAuthStore } from '@/stores/auth'
 
 const auth = useAuthStore()
 const canWrite = computed(() => auth.can('base:write'))
+const router = useRouter()
+const currentRoute = useRoute()
 
 const routes = ref([])
 const roads = ref([])
@@ -232,7 +250,9 @@ const saving = ref(false)
 const activeId = ref(null)
 const roadFilter = ref(null)
 const visible = ref(false)
+const plannerVisible = ref(false)
 const editingCount = ref(0)
+const editing = ref(null)
 const form = reactive({})
 
 const mapEl = ref(null)
@@ -267,14 +287,17 @@ function metric(value, unit = '') {
   return value === null || value === undefined || value === '' ? '-' : `${value}${unit}`
 }
 
-function normalizePoints(raw) {
+function waypointList(raw) {
   if (!raw) return []
   let list = raw
   if (typeof raw === 'string') {
     try { list = JSON.parse(raw) } catch { return [] }
   }
-  if (!Array.isArray(list)) return []
-  return list.map((p) => {
+  return Array.isArray(list) ? list : []
+}
+
+function normalizePoints(raw) {
+  return waypointList(raw).map((p) => {
     if (Array.isArray(p)) return [Number(p[0]), Number(p[1])]
     if (p && typeof p === 'object') return [Number(p.lat), Number(p.lng)]
     return [NaN, NaN]
@@ -313,7 +336,7 @@ function parseWaypointText(text) {
     if (lng < -180 || lng > 180) {
       return { points: [], error: `航点第 ${i + 1} 行经度需在 -180 ~ 180 之间` }
     }
-    points.push([lat, lng])
+    points.push({ lat, lng })
   }
   return { points, error: '' }
 }
@@ -359,6 +382,7 @@ function openForm(row) {
     est_duration_min: row?.est_duration_min ?? null,
     kml_path: row?.kml_path ?? null,
     waypointText: routePoints(row).map(([lat, lng]) => `${lat}, ${lng}`).join('\n'),
+    originalWaypoints: waypointList(row?.waypoints),
   })
   visible.value = true
 }
@@ -378,9 +402,17 @@ async function submit() {
   const parsed = parsedWaypoints.value
   if (parsed.error) return ElMessage.warning(`航点解析失败：${parsed.error}`)
 
+  const originalPoints = normalizePoints(form.originalWaypoints)
+  const waypointsUnchanged = form.id && originalPoints.length === parsed.points.length
+    && originalPoints.every(([lat, lng], index) => lat === parsed.points[index].lat && lng === parsed.points[index].lng)
+  const waypoints = waypointsUnchanged
+    ? form.originalWaypoints.map((point) => (Array.isArray(point)
+      ? { lat: Number(point[0]), lng: Number(point[1]) }
+      : point))
+    : parsed.points
   const payload = { ...result.data }
-  payload.waypoints = parsed.points
-  payload.waypoint_count = parsed.points.length
+  payload.waypoints = waypoints
+  payload.waypoint_count = waypoints.length
   if (form.id) {
     payload.est_duration_min = form.est_duration_min ?? null
     payload.kml_path = form.kml_path ?? null
@@ -394,7 +426,11 @@ async function submit() {
     const saved = form.id
       ? await routesApi.update(form.id, payload)
       : await routesApi.create(payload)
-    const merged = { ...saved, waypoints: parsed.points, waypoint_count: parsed.points.length }
+    const merged = {
+      ...saved,
+      waypoints: saved.waypoints !== undefined ? saved.waypoints : waypoints,
+      waypoint_count: saved.waypoint_count ?? waypoints.length,
+    }
     const index = routes.value.findIndex((r) => r.id === merged.id)
     if (index >= 0) routes.value.splice(index, 1, merged)
     else routes.value.push(merged)
@@ -503,6 +539,9 @@ onMounted(async () => {
   await Promise.all([loadRoads(), load()])
   await nextTick()
   map?.invalidateSize()
+
+  const focus = Number(currentRoute.query?.focus)
+  if (Number.isInteger(focus) && focus > 0) await openPlanner({ id: focus })
 })
 
 onBeforeUnmount(() => {
@@ -511,6 +550,28 @@ onBeforeUnmount(() => {
   layer = null
   mapReady = false
 })
+
+async function openPlanner(row) {
+  editing.value = row || null
+  plannerVisible.value = true
+  if (!row?.id) return
+  activeId.value = row.id
+  try {
+    editing.value = await routesApi.get(row.id)
+  } catch { /* 保留列表行数据，错误提示由请求拦截器给出 */ }
+}
+
+async function onSaved(saved) {
+  const savedId = saved?.id ?? editing.value?.id
+  plannerVisible.value = false
+  editing.value = null
+  await load()
+  if (savedId !== null && savedId !== undefined) activeId.value = savedId
+}
+
+function viewOnMap(row) {
+  router.push({ path: '/map', query: { route: row.id } })
+}
 </script>
 
 <style scoped>
@@ -661,6 +722,8 @@ onBeforeUnmount(() => {
 .route-side__head p { margin: 0; font-size: 11px; color: #7197ae; }
 .route-side__actions { display: flex; align-items: center; gap: 6px; flex: 0 0 auto; }
 .route-side__filter { width: 100%; }
+.route-side__tools { display: flex; gap: 8px; }
+.route-side__tools .el-button { flex: 1; margin: 0; }
 
 .route-list { display: flex; flex-direction: column; gap: 8px; max-height: 540px; overflow-y: auto; padding-right: 3px; min-height: 80px; }
 .route-item {
@@ -731,7 +794,8 @@ onBeforeUnmount(() => {
 .route-detail__code { font-size: 10px; letter-spacing: 1.2px; color: #4ce1f4; }
 .route-detail__head h2 { margin: 6px 0 4px; font-size: 18px; color: #effbff; }
 .route-detail__head p { margin: 0; font-size: 11px; color: #7fa4b8; }
-.route-detail__actions { display: flex; gap: 6px; flex: 0 0 auto; }
+.route-detail__actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; flex: 0 0 auto; }
+.route-detail__actions .el-button { margin: 0; }
 
 .route-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-top: 14px; }
 .route-grid > div {
@@ -837,7 +901,6 @@ onBeforeUnmount(() => {
 .route-form__hint .is-error { color: #ff8b9a; }
 .route-form__hint .is-muted { color: #5f8499; }
 
-.route-page :deep(.leaflet-container) { background: #07131f; font-family: inherit; }
 .route-page :deep(.leaflet-tooltip) {
   border: 1px solid #2a5d79;
   background: #0b2437;
@@ -858,7 +921,7 @@ onBeforeUnmount(() => {
   font-size: 9px;
 }
 .route-page :deep(.leaflet-control-attribution a) { color: #56a9c4; }
-.route-page :deep(.leaflet-container) { background: #06131f; }
+.route-page :deep(.leaflet-container) { background: #06131f; font-family: inherit; }
 .route-page :deep(.leaflet-tile-pane) {
   filter: saturate(0.45) brightness(0.58) contrast(1.2) hue-rotate(165deg);
 }
@@ -892,4 +955,5 @@ onBeforeUnmount(() => {
   .route-grid > div.is-wide { grid-column: span 1; }
   .route-map { height: 340px; }
 }
+.route-dialog-tip{float:left;color:#7194aa;font-size:11px;line-height:32px}
 </style>

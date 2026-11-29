@@ -1,5 +1,6 @@
 """巡检报告：SQL 聚合统计 + xlsx 导出（不做任何数据伪造，无数据即空）。"""
 from datetime import datetime
+from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import StreamingResponse
@@ -82,5 +83,5 @@ def export(task_id: int | None = None, start: str | None = None, end: str | None
     return StreamingResponse(
         buf,
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        headers={"Content-Disposition": f"attachment; filename*=UTF-8''{fname}"},
+        headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(fname)}"},
     )

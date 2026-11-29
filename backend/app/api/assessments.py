@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
+from app.api.pagination import page_params, page_payload
 from app.core.deps import get_current_user, require_perm
 from app.db import get_db
 from app.models import Assessment, Detection, Image
@@ -24,12 +25,13 @@ class ManualIn(BaseModel):
 
 
 @router.get("")
-def list_assessments(level: int | None = None, db: Session = Depends(get_db),
-                     _u=Depends(get_current_user)):
+def list_assessments(level: int | None = None, params=Depends(page_params),
+                     db: Session = Depends(get_db), _u=Depends(get_current_user)):
     q = db.query(Assessment)
     if level:
         q = q.filter(Assessment.level == level)
-    return [a.to_dict() for a in q.order_by(Assessment.level.desc()).limit(300).all()]
+    return page_payload(q.order_by(Assessment.level.desc(), Assessment.id.desc()), params,
+                        lambda rows: [a.to_dict() for a in rows], legacy_limit=300)
 
 
 @router.get("/{pk}")
@@ -67,7 +69,6 @@ def generate(detection_id: int, request: Request, db: Session = Depends(get_db),
     a.est_cost = res["est_cost"]
     a.source = "auto"
     d.level = res["level"]  # 评估定级回写初判等级
-    db.commit()
     write_audit(db, user, "assessment:generate", f"detection#{detection_id}",
                 {"level": res["level"]}, request)
     return a.to_dict()
@@ -93,7 +94,6 @@ def manual_adjust(pk: int, body: ManualIn, request: Request, db: Session = Depen
     det = db.get(Detection, a.detection_id)
     if det:
         det.level = body.level
-    db.commit()
     write_audit(db, user, "assessment:manual", f"assessment#{pk}",
                 {"before_level": before["level"], "after_level": body.level}, request)
     return a.to_dict()

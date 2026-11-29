@@ -9,7 +9,11 @@ const crud = (base) => ({
 
 export const roadsApi = crud('/roads')
 export const devicesApi = crud('/devices')
-export const routesApi = crud('/routes')
+export const routesApi = {
+  ...crud('/routes'),
+  get: (id) => request.get(`/routes/${id}`),
+  kml: (id) => request.get(`/routes/${id}/kml`, { responseType: 'blob' }),
+}
 
 export const tasksApi = {
   ...crud('/tasks'),
@@ -31,7 +35,7 @@ export const imagesApi = {
 export const detectionsApi = {
   list: (params) => request.get('/detections', { params }),
   get: (id) => request.get(`/detections/${id}`),
-  detectImage: (imageId) => request.post(`/detections/detect/image/${imageId}`),
+  detectImage: (imageId, params) => request.post(`/detections/detect/image/${imageId}`, null, { params }),
   detectTask: (taskId) => request.post(`/detections/detect/task/${taskId}`),
 }
 
@@ -64,6 +68,7 @@ export const systemApi = {
   params: () => request.get('/params'),
   setParam: (key, value) => request.put(`/params/${key}`, { param_value: value }),
   logs: (params) => request.get('/logs', { params }),
+  purgeLogs: () => request.post('/logs/purge'),
 }
 
 export const reportApi = {
@@ -88,6 +93,9 @@ export const videoInspectionsApi = {
     timeout: 30 * 60 * 1000,
   }),
   retry: (id) => request.post(`/video-inspections/${id}/retry`),
+    annotatedVideo: (id) => request.get(`/video-inspections/${id}/annotated-video`, {
+      responseType: 'blob', timeout: 30 * 60 * 1000,
+    }),
 }
 
 export const aiApi = {

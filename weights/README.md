@@ -1,28 +1,47 @@
 # 模型权重目录（.onnx 文件不入库）
 
-## 放权重
+## 加载权重
 
-当前默认使用经校验的开源道路病害 YOLO11n 模型。首次在本地或部署前执行：
+AI 服务默认读取 `uav_its.onnx` 和 `uav_its.metadata.json`。迁移时将两个文件放在同一目录。权重不进入 Git，已训练模型的逐类结果见 [验收文档](../docs/detection-coverage.md)。
 
-```bat
-ai-service\.venv\Scripts\python.exe ai-service\download_model.py
-```
-
-脚本校验固定的 SHA-256，保存为 `uav_its.onnx`，该文件不入库。自有模型必须符合 YOLO11 的 `4+类别数` 输出格式，且需通过 `MODEL_PATH` 与 `CLASSES_JSON` 配置类别顺序。
+自有模型采用 YOLO11 检测模型的 `4+类别数` 输出格式。安装脚本会试运行 ONNX 并写入类别顺序、输入尺寸、置信度阈值和校验值。可用 `MODEL_PATH` 改用其他已安装的权重。
 
 ```bat
 set MODEL_PATH=E:\your\model.onnx
 uvicorn app:app --host 0.0.0.0 --port 8000
 ```
 
+## 接入 GitHub 已训练模型
+
+系统支持将多个**已核验的 ONNX 目标检测模型**作为补充模型，与默认七类模型同时推理。图片 `/detect` 和视频帧 `/detect-batch` 都使用同一清单，重复的同类框按交并比去重。默认清单 `weights/external-models.json` 为空，因此不改变当前检测结果。可用 `EXTRA_MODELS_MANIFEST` 指向另一个清单；修改后重启 AI 服务。
+
+1. 从模型作者的仓库下载完整 ONNX 到 `weights/candidates/`，核对仓库实际许可和训练类别；`.pt` 不放进在线推理进程。Windows 用 `Get-FileHash .\weights\candidates\模型.onnx -Algorithm SHA256` 取得摘要。
+2. 在 `external-models.json` 的 `models` 数组添加条目。例如单类坑槽模型：
+
+```json
+{
+  "id": "pothole-candidate",
+  "path": "candidates/pothole.onnx",
+  "sha256": "替换为权重文件的64位SHA256",
+  "source": "https://github.com/作者/仓库及固定提交",
+  "license": "核实后的许可及数据来源",
+  "classes": ["pothole"],
+  "class_map": {"pothole": "pothole"},
+  "input_size": 640,
+  "conf_threshold": 0.25,
+  "enabled": true
+}
+```
+
+`classes` 必须严格按模型训练输出索引排列；若 ONNX 嵌入了类别元数据，启动时还会逐项比对。`class_map` 必须把每个源标签明确映射到系统业务类别。比如灾害救援模型的 `floodwater` 不能未经道路积水样本验证便等同于 `water`。
+
+3. 用同航拍视角、独立路段或航次的标注测试集验证逐类召回和误报；通过后才设 `enabled: true`。重启 AI 服务并查看 `/health` 的 `extra_models`、`extra_model_errors` 和 `classes`。有权重损坏、摘要不符、类别错位或输出形状错误时，该候选不会参与推理，错误显示在健康状态。生产数据库需先执行 `alembic upgrade head`，补充模型检测会把清单 `id` 写入 `detections.source_model_id`，不会错误归到主模型版本。
+
+「模型管理」页面中的版本登记和台账默认标记只维护数据库记录，不会热切换 AI 进程内的权重；以 `/health` 显示的真实已加载模型为准。GitHub 候选筛选与验收边界见 [检测验收记录](../docs/detection-coverage.md)。
+
 ## 类别对齐
 
-当前模型输出四类：纵向裂缝、横向裂缝、网裂、坑槽，均已映射到后端 `backend/app/core/constants.py`。
-若你训练时的类别顺序不同，用 `CLASSES_JSON` 覆盖（按你模型输出的类别索引顺序）：
-
-```bat
-set CLASSES_JSON=["longitudinal_crack","transverse_crack","alligator_crack","pothole"]
-```
+加载时使用训练导出记录的类别索引，并与同名元数据中的类别顺序核对。对于未嵌入类别索引的旧模型，可按训练索引提供 `CLASSES_JSON`。后端类别映射见 `backend/app/core/constants.py`。
 
 ## 无权重时的行为（设计要求）
 
