@@ -8,9 +8,24 @@
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
+from app.core.redis_client import get_redis, _key
 from app.models import SysParam
 
 settings = get_settings()
+
+PARAM_CACHE_TTL = 300
+
+
+def invalidate_cache(key: str | None = None) -> None:
+    r = get_redis()
+    if r is None:
+        return
+    if key:
+        r.delete(_key(f"param:{key}"))
+    else:
+        prefix = _key("param:")
+        for k in r.scan_iter(f"{prefix}*"):
+            r.delete(k)
 
 PARAM_SPECS: dict[str, dict] = {
     "conf_threshold": {
@@ -83,6 +98,14 @@ def number(db: Session, key: str) -> int | float | None:
     item = spec_of(key)
     if item.get("type") not in ("int", "float"):
         return None
+    r = get_redis()
+    cache_key = _key(f"param:{key}") if r is not None else None
+    if cache_key:
+        cached = r.get(cache_key)
+        if cached is not None:
+            value = _parse(cached, item["type"] == "int")
+            if value is not None and value >= item["min"] and value <= item["max"]:
+                return value
     row = db.get(SysParam, key)
     raw = (row.param_value or "").strip() if row else ""
     if not raw:
@@ -90,6 +113,8 @@ def number(db: Session, key: str) -> int | float | None:
     value = _parse(raw, item["type"] == "int")
     if value is None or value < item["min"] or value > item["max"]:
         return None
+    if cache_key:
+        r.setex(cache_key, PARAM_CACHE_TTL, str(value))
     return value
 
 

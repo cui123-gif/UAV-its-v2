@@ -1,13 +1,18 @@
-"""Protected delivery of uploaded inspection imagery."""
+"""Protected delivery of uploaded inspection imagery.
+
+local: 校验 HMAC 签名后 FileResponse 返回本地文件。
+obs: 校验 HMAC 签名后 302 重定向到 OBS 预签名 URL（前端也可直接用预签名 URL 不走本端点）。
+"""
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, RedirectResponse
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
 from app.db import get_db
 from app.models import Image
+from app.services import obs
 from app.services.media_access import valid_image_signature
 
 router = APIRouter()
@@ -22,6 +27,8 @@ def get_uploaded_image(storage_path: str, expires: str = "", signature: str = ""
     image = db.query(Image).filter(Image.storage_path == storage_path).first()
     if image is None:
         raise HTTPException(404, "影像不存在")
+    if obs.is_enabled():
+        return RedirectResponse(obs.presigned_get_url(storage_path, 300))
     root = settings.upload_path.resolve()
     target = (root / storage_path).resolve()
     if not target.is_relative_to(root) or not target.is_file():

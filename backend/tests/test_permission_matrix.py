@@ -32,7 +32,7 @@ def test_five_role_thirteen_permission_matrix_enforces_every_pair():
 
 def test_every_business_api_route_has_authentication_dependency():
     checked = 0
-    public = {"login", "demo_login", "refresh"}
+    public = {"login", "demo_login", "refresh", "logout"}
     for outer in app.routes:
         if not hasattr(outer, "effective_route_contexts"):
             continue

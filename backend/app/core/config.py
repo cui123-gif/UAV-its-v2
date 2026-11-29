@@ -38,6 +38,18 @@ class Settings(BaseSettings):
     video_max_mb: int = 1024
     video_private_dir: str = "private_uploads"
     video_max_sampled_frames: int = 900
+
+    redis_url: str = ""
+    redis_key_prefix: str = "uav_its"
+
+    storage_backend: str = "local"
+    obs_endpoint: str = ""
+    obs_ak: str = ""
+    obs_sk: str = ""
+    obs_bucket: str = ""
+    obs_region: str = "cn-north-4"
+    obs_prefix: str = "uav-its"
+
     demo_login_enabled: bool = False
     demo_admin_password: str = ""
     demo_operator_password: str = ""

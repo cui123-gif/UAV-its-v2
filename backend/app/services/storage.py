@@ -1,6 +1,6 @@
-"""影像存储抽象层：起步用本地磁盘，后续换 MinIO 只需替换本模块实现。
+"""影像存储抽象层：local=本地磁盘，obs=华为云 OBS，由 storage_backend 配置切换。
 
-约定：库内只保存相对路径（相对 uploads 目录），绝对磁盘位置由 upload_path 拼出。
+约定：库内只保存相对路径（相对 uploads 目录 / OBS key 去前缀），切换 backend 无需迁移。
 """
 import hashlib
 import json
@@ -14,12 +14,12 @@ from sqlalchemy.orm import Session
 from app.core.config import get_settings
 from app.core.constants import IMAGE_FORMATS
 from app.models import Image
-from app.services import params
+from app.services import obs, params
 
 settings = get_settings()
 
-# 允许的后缀 -> 归一化格式名
 EXT_TO_FORMAT = {ext: fmt for fmt, exts in IMAGE_FORMATS.items() for ext in exts}
+_MIME = {"JPEG": "image/jpeg", "TIFF": "image/tiff", "PNG": "image/png", "MP4": "video/mp4"}
 
 
 def _validate(db: Session, file: UploadFile, data: bytes) -> str:
@@ -57,11 +57,14 @@ def save_upload(
 
     now = datetime.now()
     rel_dir = f"{now:%Y%m}/{task_code}"
-    abs_dir = settings.upload_path / rel_dir
-    abs_dir.mkdir(parents=True, exist_ok=True)
     suffix = Path(file.filename or "").suffix.lower() or f".{fmt.lower()}"
     rel_path = f"{rel_dir}/{uuid.uuid4().hex}{suffix}"
-    (settings.upload_path / rel_path).write_bytes(data)
+    if obs.is_enabled():
+        obs.put_object(rel_path, data, _MIME.get(fmt, "application/octet-stream"))
+    else:
+        abs_dir = settings.upload_path / rel_dir
+        abs_dir.mkdir(parents=True, exist_ok=True)
+        (settings.upload_path / rel_path).write_bytes(data)
 
     img = Image(
         task_id=task_id,
@@ -82,9 +85,12 @@ def save_upload(
 
 
 def delete_upload(db: Session, image: Image) -> None:
-    abs_path = settings.upload_path / image.storage_path
-    if abs_path.exists():
-        abs_path.unlink()
+    if obs.is_enabled():
+        obs.delete_object(image.storage_path)
+    else:
+        abs_path = settings.upload_path / image.storage_path
+        if abs_path.exists():
+            abs_path.unlink()
     db.delete(image)
     db.commit()
 
@@ -103,10 +109,13 @@ def save_generated_image(
     """Persist a server-generated JPEG frame through the existing image model."""
     checksum = hashlib.sha256(data).hexdigest()
     rel_dir = f"{task_code}/video-frames"
-    abs_dir = settings.upload_path / rel_dir
-    abs_dir.mkdir(parents=True, exist_ok=True)
     rel_path = f"{rel_dir}/{uuid.uuid4().hex}.jpg"
-    (settings.upload_path / rel_path).write_bytes(data)
+    if obs.is_enabled():
+        obs.put_object(rel_path, data, "image/jpeg")
+    else:
+        abs_dir = settings.upload_path / rel_dir
+        abs_dir.mkdir(parents=True, exist_ok=True)
+        (settings.upload_path / rel_path).write_bytes(data)
     image = Image(
         task_id=task_id, filename=filename, storage_path=rel_path, format="JPEG",
         size_bytes=len(data), width=width, height=height, checksum=checksum,

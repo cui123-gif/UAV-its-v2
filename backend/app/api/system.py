@@ -16,6 +16,7 @@ from app.services import ai_client
 from app.services.audit import write_audit
 from app.services.log_retention import purge_expired
 from app.services.params import catalog as param_catalog
+from app.services.params import invalidate_cache as invalidate_param_cache
 from app.services.params import normalize as normalize_param
 
 settings = get_settings()
@@ -123,6 +124,7 @@ def set_param(key: str, body: ParamIn, request: Request, db: Session = Depends(g
     p.param_value = value
     p.updated_by = user.id
     p.updated_at = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    invalidate_param_cache(key)
     write_audit(db, user, "param:update", key, {"from": old, "to": value}, request)
     return p.to_dict()
 

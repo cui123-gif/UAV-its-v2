@@ -7,17 +7,26 @@ from sqlalchemy.orm import Session
 
 from app.core.security import decode_access_token
 from app.core.constants import ROLE_PERMS
+from app.core.config import get_settings
+from app.core.redis_client import get_redis, _key
 from app.db import get_db
 from app.models import User
 
-# username -> (失败次数, 窗口起点时间戳)
-_login_failures: dict[str, list] = {}
 LOCK_THRESHOLD = 5
 LOCK_SECONDS = 600
+
+_login_failures: dict[str, list] = {}
 
 
 def register_login_failure(username: str) -> bool:
     """记录一次登录失败；返回 True 表示已被锁定。"""
+    r = get_redis()
+    if r is not None:
+        key = _key(f"loginfail:{username}")
+        count = r.incr(key)
+        if count == 1:
+            r.expire(key, LOCK_SECONDS)
+        return count >= LOCK_THRESHOLD
     now = time.time()
     rec = _login_failures.get(username)
     if not rec or now - rec[1] > LOCK_SECONDS:

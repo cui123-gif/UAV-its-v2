@@ -36,6 +36,17 @@ services:
       timeout: 5s
       retries: 15
 
+  redis:
+    image: redis:7-alpine
+    container_name: uav-its-redis
+    restart: unless-stopped
+    command: redis-server --maxmemory 256mb --maxmemory-policy allkeys-lru
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
   backend:
     build:
       context: .
@@ -45,11 +56,14 @@ services:
     depends_on:
       mysql:
         condition: service_healthy
+      redis:
+        condition: service_healthy
     environment:
       APP_ENV: prod
       HOST: 0.0.0.0
       PORT: 9000
       DATABASE_URL: mysql+pymysql://uav_its:${MYSQL_PASSWORD:?Set MYSQL_PASSWORD in .env}@mysql:3306/uav_its?charset=utf8mb4
+      REDIS_URL: redis://redis:6379/0
       AI_SERVICE_URL: http://ai-service:8000
       UPLOAD_DIR: /app/uploads
       VIDEO_PRIVATE_DIR: /app/private_uploads
@@ -61,6 +75,13 @@ services:
       JWT_ACCESS_EXPIRE_MIN: 120
       JWT_REFRESH_EXPIRE_DAYS: 7
       DEMO_LOGIN_ENABLED: "false"
+      STORAGE_BACKEND: ${STORAGE_BACKEND:-local}
+      OBS_ENDPOINT: ${OBS_ENDPOINT:-}
+      OBS_AK: ${OBS_AK:-}
+      OBS_SK: ${OBS_SK:-}
+      OBS_BUCKET: ${OBS_BUCKET:-}
+      OBS_REGION: ${OBS_REGION:-cn-north-4}
+      OBS_PREFIX: ${OBS_PREFIX:-uav-its}
       TZ: Asia/Shanghai
     volumes:
       - uav_uploads:/app/uploads
