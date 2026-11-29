@@ -1,4 +1,4 @@
--- UAV-ITS v2 初始化：建库 + 建专用账号（用 root 执行一次即可）
+-- 仅供本机开发：建库 + 开发账号。生产部署请使用 deploy/up.ps1 生成随机口令。
 CREATE DATABASE IF NOT EXISTS uav_its
   CHARACTER SET utf8mb4
   COLLATE utf8mb4_0900_ai_ci;

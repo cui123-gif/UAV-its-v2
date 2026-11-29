@@ -1,11 +1,13 @@
 # UAV-ITS v2 · 无人机交通设施巡检系统（正式版）
 
+项目设计说明见 [系统设计文档（架构设计与详细设计）](docs/系统设计文档.md)，包含源码核对后的数据模型、接口、状态机与部署边界。
+
 > 依据《无人机巡检交通设施巡检系统-软件需求规格说明书》重构的生产可用版本。
 > 业务库不写入任何模拟检测结果：所有业务数据必须由真实录入或真实 AI 推理产生。首页飞行态势仅用于界面演示，并明确标注“场景演示 · 非实时飞控数据”。
 
 | 项 | 值 |
 | --- | --- |
-| 前端 | Vue 3 + Vite 5 + Element Plus + Pinia + ECharts + Leaflet |
+| 前端 | Vue 3 + Vite 5 + Element Plus + Pinia + ECharts + 腾讯地图 JavaScript API GL |
 | 后端 | FastAPI + SQLAlchemy 2.0 + Pydantic v2 + PyMySQL |
 | 数据库 | MySQL 8.0（库 `uav_its`，utf8mb4） |
 | AI 服务 | FastAPI + ONNXRuntime（无权重即 503，绝不伪造结果） |
@@ -51,14 +53,14 @@ backend/uploads/{YYYYMM}/{任务编号}/{uuid}.{ext}
 
 例：`backend/uploads/202611/T20261101001/3f2a...c1.jpg`
 
-数据库 `images` 表对应字段：`file_path`（相对路径）、`sha256`、`size_bytes`、`width/height`、`shoot_time`、`gps_lon/gps_lat`。
-访问时后端把 `/uploads` 挂载为静态目录，前端直接按 `file_path` 拼 URL。
+数据库 `images` 表对应字段：`storage_path`（相对路径）、`checksum`（SHA-256）、`size_bytes`、`width/height`、`shoot_time`、`gps_lng/gps_lat`。
+访问时后端为每张影像签发五分钟有效的 URL；`/uploads` 不再是公开静态目录，未签名、过期或篡改的链接会被拒绝。
 
 ### 2.2 需要什么数据库
 
 **MySQL 8.0 及以上**（用到窗口函数与 `utf8mb4_0900_ai_ci` 排序规则）。
 
-首次使用，用 root 执行一次即可（建库 + 建专用账号，**不要**让应用用 root 连库）：
+本机开发首次使用，可用 root 执行一次（建库 + 开发账号，**不要**让应用用 root 连库）。生产 Docker 部署使用独立随机口令，无需执行此脚本：
 
 ```bash
 mysql -u root -p < deploy/init_db.sql
@@ -73,8 +75,15 @@ CREATE USER IF NOT EXISTS 'uav_its'@'%' IDENTIFIED BY 'uavits_dev_2026';
 GRANT ALL PRIVILEGES ON uav_its.* TO 'uav_its'@'%';
 ```
 
-**17 张表不需要手工建** —— 后端启动时 `Base.metadata.create_all` 自动创建。
-（生产环境长期演进建议改用 Alembic 做版本化迁移，代码已按可迁移方式组织。）
+**17 张表不需要手工建** —— 表结构由 Alembic 版本化迁移管理：
+
+```bash
+cd backend
+.venv/Scripts/python.exe -m alembic upgrade head   # 空库建表 / 升级到最新版本
+```
+
+开发环境（`APP_ENV=dev`）后端启动时仍会 `create_all` 兜底建表；生产容器启动前强制先执行 `alembic upgrade head`。
+**由旧版 `create_all` 建出的既有数据库**首次接入迁移时，先备份并比对现有表结构与 Alembic 版本，再用 `alembic stamp <与表结构匹配的版本>` 建立基线并执行 `alembic upgrade head`。已由 Alembic 管理的数据库直接执行升级即可。
 
 | 分类 | 表 |
 | --- | --- |
@@ -90,11 +99,15 @@ GRANT ALL PRIVILEGES ON uav_its.* TO 'uav_its'@'%';
 
 ```
 roads/devices ──< tasks ──< images ──< detections ──< reviews
-                                             │
-                                             └─> assessments ──> work_orders ──< order_events
+                    │                        │
+       flight_routes┘(route_id)              ├─> assessments ──> work_orders ──< order_events
+                    │                        │                     ▲
+        video_inspection_jobs ──< video_job_frames ──> images ──────┘（工单可回指评估与检测）
 ```
 
-影像上传时按 SHA-256 查重，**同一张图重复上传直接 409**，不会污染检测数据。
+影像上传时按 SHA-256 查重，**同一张图重复上传直接 409**，不会污染检测数据；视频按“任务 + SHA-256”查重。
+
+**全局数据联动**：任务、航线、路段、影像、视频作业、检测、评估、工单互相可达。列表接口支持按 `road_id/route_id/device_id/task_id/job_id/detection_id` 跨表筛选，详情接口批量装配关联对象的真实字段（无关联即返回 `null`，绝不估算），前端每个页面都把这些字段做成可点击的跳转入口。实现方式复用既有列（`flight_routes.waypoints`、`roads.geometry`、`video_job_frames`、`work_orders.assessment_id`），**没有新增表或字段，不需要迁移**。
 
 ---
 
@@ -141,7 +154,7 @@ mysql -u root -p < deploy\init_db.sql
 4. **启动三服务**：各开一个窗口，等待端口就绪后才继续（轮询而非固定 sleep）
 5. 打印三个访问地址
 
-> AI 服务优先用 `ai-service\.venv\Scripts\python.exe`，没有才回退全局 `python`。
+> AI 服务优先使用仓库根目录的 `.training-venv\Scripts\python.exe`（本机 CUDA 推理环境），其次使用 `ai-service\.venv\Scripts\python.exe`，最后回退全局 `python`。CPU 环境仍可推理，但速度不保证接近实时。
 
 ### 手动启动（等价）
 
@@ -167,7 +180,7 @@ npm install && npm run dev
 
 ### 4.1 初始账号
 
-首次启动后端自动生成唯一账号 `admin / Admin@uav123`（首次登录强制改密）。
+本机开发环境首次启动自动生成 `admin / Admin@uav123`（首次登录强制改密）。生产环境必须设置 `BOOTSTRAP_ADMIN_PASSWORD`，空库启动时才会创建管理员；推荐运行 `deploy/up.ps1` 自动生成随机口令和其他密钥。
 
 如需启用 5 个角色的一键演示入口（仅限可信本机/内网），必须在未跟踪的 `backend/.env` 中为五个账号分别配置唯一强密码：
 
@@ -234,7 +247,7 @@ backend/.venv/Scripts/python.exe backend/scripts/reset_demo.py --accounts
         → 报告导出(xlsx)
 ```
 
-任务状态流转由 `TASK_TRANSITIONS` 状态机约束，非法流转直接 422。
+任务状态流转由 `TASK_TRANSITIONS` 状态机约束，非法流转返回 409，并携带当前状态与允许动作。
 
 ### 检测类别与等级
 
@@ -251,20 +264,27 @@ backend/.venv/Scripts/python.exe backend/scripts/reset_demo.py --accounts
 
 ## 六、AI 服务说明（无模拟）
 
-- 执行 `ai-service\.venv\Scripts\python.exe ai-service\download_model.py`，从固定版本下载经 SHA-256 校验的 MIT 道路病害模型到 `weights/uav_its.onnx`；来源与适用边界见 [模型来源说明](docs/model-attribution.md)。
+- AI 服务加载 `weights/uav_its.onnx` 及同名元数据。换机器时复制权重和 `weights/uav_its.metadata.json`，或按训练说明重训。管理员可在模型管理页登记权重指纹，部署后确认与运行中的主模型匹配。图片和视频检测详情保留实际推理的 SHA-256。 [训练与验收](docs/detection-coverage.md)
 - **无权重时 `/detect` 返回 503**，正文提示"模型未加载"，前端显示同样文案。**不会随机生成任何检测框。**
+- 影像管理可为单张 JPEG/TIFF 检测指定置信度阈值，留空时使用模型阈值。病害检测列表支持按类别、置信度区间筛选和排序。
 - 后端通过 `httpx` 调用，503 原样透传给前端，不会降级为假数据。
-- `/health` 返回 `model_loaded` 与 `load_error`，便于排错。
+- `/health` 返回 `model_loaded`、`load_error` 与推理设备，便于排错。
 
 ### 6.1 真实飞行视频识别
 
-- 入口：工作台中道路上空的真实无人机照片，或菜单“视频识别检测”。
-- 支持 MP4 / MOV / AVI，默认最大 1024 MB；采样间隔 0.5–30 秒，单任务最多采样 900 帧。
-- 上传接口立即返回异步任务；前端每 2 秒轮询进度。后端单工作线程逐帧调用现有视觉模型，只有检出病害的关键帧才写入 `images`、`detections` 与视频帧关联表。
+- 入口：菜单“视频识别检测”，或工作台中道路空的真实无人机照片/录像。同一个异步队列既收飞行录像（MP4 / MOV / AVI / MKV），也收巡检图片（JPG / PNG / TIFF），图片按单帧作业处理并同样产出可复核的检测结果。
+- 视频默认最大 1024 MB，取值来自系统参数 `video_max_mb`（缺失或越界时回退 `VIDEO_MAX_MB`）；采样间隔 0.5–30 秒，单任务最多采样 900 帧。采样间隔只决定入库的关键帧数量，逐帧识别与画框不受影响。
+- 上传接口创建异步任务，前端每 2 秒轮询进度。后端以每批 4 帧调用 ONNX 模型，按类别和运动位置关联跨帧目标，输出带跟踪号的 MP4。阳性关键帧入库后可在视频详情和病害检测结果中查询同一跟踪编号。采样间隔控制关键帧入库，输出视频仍逐帧处理。
+- 任务完成后，`GET /api/video-inspections/{id}` 返回 `annotated_video_url`；前端使用登录令牌请求 `GET /api/video-inspections/{id}/annotated-video` 并播放或下载。结果视频保存在私有视频目录，接口要求登录。当前 OpenCV 编码的结果视频不保留原音轨。
+- **病害时间轴**：后端把阳性帧按时间合并成病害时段（相邻阳性帧间隔超过 3 个采样周期且不少于 6 秒即断段），每段给出真实起止毫秒、帧号、检出数、类别与等级、复核状态和工单数。点击时段或“打开帧”即把播放器 `currentTime` 定位到该时刻，播放进度反向驱动播放头；结果视频尚未生成时时间轴照常可用，并在完成段上直接定位。
+- **时长与帧率只取真实值**：结果视频逐帧写出，与原始视频等长，因此时长取自带框视频自身的元数据，帧率 = 库内 `total_frames / 时长`。元数据未就绪时显示“未知 / 帧率未知”，时间轴退化为“按最后检出时刻展示”，不显示推算倍数或假帧率。
+- **上下文与结果去向**：详情页头部展示所属任务、路段、航线（含航点数）、上传人与真实耗时/剩余时间，可一键跳转任务详情与地图航线；“结果去向”按 `review_summary`、`order_count`、`detection_count` 显示计数并深链复核工作台、`/orders?detection_id=` 与 `/detections?job_id=`。检测列表再按 `?job_id=&frame=` 回指具体视频帧。
+- 关键帧卡片上的“生成评估”“创建工单”分别要求 `detect:trigger` 与 `order:manage`，工单标题与优先级由真实类别和等级派生；操作后重新拉取任务详情，计数不会自增伪造。
+- 页面支持 `?task_id=` 只列该任务作业、`?job_id=` 直达尚未入列表的作业，从任务详情或地图进入时上下文自动带入。
 - 原始视频只保存在 `backend/private_uploads/`，没有公开 URL。重复视频按“任务 + SHA-256”返回 409，失败任务可显式重试；进程重启会把中断任务恢复到可重试状态。
 - Docker 部署使用独立的 `uav_private_videos` 卷持久化原始视频；nginx 接收上限为 1100 MB，前端上传超时为 30 分钟，以覆盖 1024 MB 业务上限及 multipart 开销。
 - 当前没有 `weights/uav_its.onnx` 时，任务必须如实失败并显示模型未加载，绝不生成假检测框。可运行 `backend\.venv\Scripts\python.exe backend\scripts\smoke_video_model.py` 用上游公开样例验证本地上传和结果落库；脚本会创建一条明确标为“模型联调”的任务记录。
-- 2026-11-04 本机联调：公开样例生成的 2 秒 MP4 已完成真实上传、4 帧采样、4 个阳性关键帧和 7 条坑槽检测记录（任务 #1、视频任务 #1）。这仅证明链路可用；用户自己的无人机录像是否检出，取决于画面、采样间隔和模型适配度。
+- 2026-11-17 本机 RTX 3050 验证：377 张独立 China Drone 测试图上，固定置信度 0.25、IoU 0.5 的检测 F1 从旧模型的 0.015 提升到 0.642；新模型测试集 mAP@0.5 为 0.536。完整后端任务处理 300 帧、30 FPS、640×640 的 10 秒测试视频用时 11.35 秒，生成 300 帧带框视频及 5 张阳性关键帧。此速度只代表该本机环境；用户自己的录像仍需验收，且输出不保留原音轨。
 
 ### 6.2 “小路”企业 AI 助手
 
@@ -280,6 +300,18 @@ LLM_TIMEOUT_SECONDS=40
 
 获得企业密钥后再设置 `LLM_ENABLED=true` 并重启后端。报告只向模型提供有界的结构化元数据（最多 50 条检测、20 条工单），不上传原始视频或图片；对话每分钟 10 次，报告每分钟 3 次。报告权限仅授予管理员、复核人员和决策人员，操作写入审计日志但不记录对话正文或密钥。若使用互联网模型提供商，结构化任务元数据将离开本机，部署方应先完成数据分类、脱敏和供应商合规评估。
 
+### 6.3 航线地图规划（在地图上点航点）
+
+- 入口：基础数据 → 航线 →「在地图上规划航线」或行内「规划航点」；「地图看板」只读展示路段几何、航线航点与有 GPS 的检测点。
+- 在路段台账的「路段线形」录入 GeoJSON `LineString`，坐标为 WGS-84 的 `[经度, 纬度]`。规划时关联该路段，空航线可沿线形正向或反向生成航点，再在地图上编辑。生成沿用单条航线 500 个航点的上限。
+- 地图看板与航线编辑器使用腾讯地图 JavaScript API GL。请在腾讯位置服务控制台申请浏览器开发者 Key，并为实际访问的站点设置授权域名。本机开发将 `VITE_TENCENT_MAP_KEY=你的Key` 写入 `frontend/.env` 并重启 Vite。Docker Compose 部署将同一变量写入仓库根目录的 `.env`，再运行 `docker compose up -d --build frontend`。这是会随前端代码发送给浏览器的 Key。 [腾讯地图接入文档](https://lbs.qq.com/webApi/javascriptGL/glGuide/glBasic)
+- 库内坐标及导出 KML 使用 WGS-84。腾讯底图使用 GCJ-02，绘制时由 `frontend/src/utils/coords.js` 做近似正向换算，点选和拖动时做反向换算。
+- 交互：地图上依次单击生成航点，圆点可拖动微调，支持撤销最后一点、清空、上移/下移、删除，以及逐点编辑动作（过渡 / 拍照 / 录像 / 悬停 / 返航）、相对高度、悬停时长和说明。选中路段后可用其几何画出参考线并自动定位。`base:write` 之外的账号只能查看，画布不写入。
+- 校验与派生都在服务端（`backend/app/services/geo.py`）：航点数 2–500、经纬度范围、相邻完全重复点拒绝、高度 0–500 m、悬停 0–600 s、航线巡航速度 0–30 m/s，动作必须在白名单内，违规返回 400 与中文原因；里程（haversine 折线累加）、航点数、预计航时（`ceil(里程/速度 + 悬停总时长)`）与逐点累计里程/方位角由服务端回填。前端预览使用同一口径，保存后以服务端回填值为准。
+- `PUT /api/routes/{id}` 区分「未提交 waypoints」与「显式空数组」：在台账表单改名称备注不会清空已规划航点，只有航点编辑器提交空列表才清空。
+- `GET /api/routes/{id}/kml` 用真实航点导出 KML 供航线软件导入；未规划航点返回 409。系统不向飞控下发任务，KML 只是导出物。
+- 复用 `flight_routes.waypoints`、`roads.geometry` 既有 TEXT 列，**未新增表或字段**。
+
 ---
 
 ## 七、目录结构
@@ -292,14 +324,14 @@ uav-its-v2/
 │  │  ├─ core/              config / constants / security / deps(鉴权)
 │  │  ├─ models/            17 张表 ORM
 │  │  ├─ schemas/           请求响应模型
-│  │  ├─ services/          audit / state_machine / storage / rag / assessment / ai_client
+│  │  ├─ services/          audit / state_machine / storage / rag / assessment / ai_client / geo / video_annotation
 │  │  └─ api/               13 个路由模块
 │  ├─ knowledge/            causes.json / specs.json / budget.json（真实知识库）
 │  ├─ scripts/              smoke_test.py / flow_test.py / reset_demo.py
 │  └─ uploads/              影像文件（按 年月/任务号/uuid 落盘）
 ├─ ai-service/              ONNX 推理服务（无权重 503）
 ├─ frontend/                Vue3 前端
-├─ deploy/                  init_db.sql + 3 个 Dockerfile + nginx.conf
+├─ deploy/                  init_db.sql + 3 个 Dockerfile + nginx/（HTTP/HTTPS 两套配置与安全头片段）+ 生产上线清单.md + certs/（证书挂载点，内容不入库）
 ├─ weights/                 ONNX 权重（.gitignore 排除，运行时挂载）
 ├─ docker-compose.yml       四服务编排
 ├─ start.bat / stop.bat     Windows 一键启停（英文输出，ASCII + CRLF）
@@ -316,17 +348,32 @@ uav-its-v2/
 | 用户管理 | `/api/users` |
 | 字典 | `/api/meta` |
 | 工作台 | `/api/dashboard`（`/todos`、`/stats` 按角色返回不同内容） |
-| 基础数据 | `/api/roads`、`/api/devices`、`/api/routes` |
-| 任务 | `/api/tasks`（含状态机 transition） |
+| 基础数据 | `/api/roads`、`/api/devices`、`/api/routes`（航线含航点读写与 `/{id}/kml` 导出） |
+| 任务 | `/api/tasks`（含状态机 transition；支持 `road_id/route_id/device_id/mine` 跨表筛选） |
 | 影像 | `/api/images` |
-| 检测 | `/api/detections` |
+| 检测 | `/api/detections`（支持 `job_id/task_id/road_id/route_id/level/review_status/cls`，详情内嵌复核、评估与工单） |
 | 复核 | `/api/reviews`（`/queue`、before/after 快照） |
 | 评估 | `/api/assessments` |
-| 工单 | `/api/orders`（含时间线） |
+| 工单 | `/api/orders`（含时间线；支持 `detection_id/task_id/road_id/route_id/overdue/mine`，可回指评估） |
 | 系统 | `/api/models`、`/api/params`、`/api/logs` |
 | 报告 | `/api/report`（summary + xlsx 导出） |
-| 视频识别 | `/api/video-inspections`（上传 / 任务 / 结果 / 重试） |
+| 视频识别 | `/api/video-inspections`（上传 / 任务 / 结果 / 重试 / `/{id}/annotated-video` 带框视频；列表支持 `task_id/road_id/route_id/device_id/status`） |
 | 小路 AI | `/api/ai`（status / chat / report） |
+
+### 7.1 系统参数真正生效
+
+`sys_params` 的 6 个参数全部接入运行逻辑，定义与消费方集中在 `backend/app/services/params.py`（`PARAM_SPECS`：类型、区间、步长、单位、默认值、生效说明、消费文件）。初始化数据、写入校验、接口台账、业务读取都由它派生，不存在"改了不生效"的参数。
+
+| 参数 | 默认 | 生效位置 |
+| --- | --- | --- |
+| `conf_threshold` | 0（不覆盖） | 影像/任务/视频推理请求的 conf；为 0 时沿用 ai-service 模型内置逐类阈值，响应体回显并写审计 |
+| `iou_threshold` | 0.45 | 推理请求 NMS 阈值，请求显式传参优先 |
+| `image_max_mb` | 环境变量回退 | 影像上传大小校验与 413 文案 |
+| `video_max_mb` | 环境变量回退 | 视频上传流式大小校验与 413 文案 |
+| `level_review_required` | 3 | 该等级及以上且仍待复核的病害不允许建单，返回 409 并说明门槛 |
+| `log_retention_months` | 6 | 应用启动与 `POST /api/logs/purge` 删除超期审计日志 |
+
+取值优先级为「请求显式值 > 系统参数 > 规格默认」，每次请求读库，**保存后无需重启**。`PUT /api/params/{key}` 按区间校验，越界返回 400 并给出允许范围；`GET /api/params` 额外返回 `effective_value`、`value_source`（系统参数 / 环境变量回退 / 默认值）、`effect`、`consumers`，管理页 `/system/params` 直接展示"当前生效值 + 来源 + 生效范围"，并把未接入运行逻辑的历史参数标记为只读。上传上限受 nginx `client_max_body_size`（1100 MB）约束，调大业务参数时必须同步调大代理限制。
 
 ---
 
@@ -336,38 +383,54 @@ uav-its-v2/
 cd backend
 .venv/Scripts/python.exe scripts/smoke_test.py   # 接口冒烟：登录/JWT/RBAC/CRUD
 .venv/Scripts/python.exe scripts/flow_test.py    # 全链路：任务→影像→检测→复核→评估→工单→报告
+
+# 单元与接口测试（本机基线环境无 pymysql，用 SQLite 运行）
+DATABASE_URL="sqlite:///./test.sqlite" .venv/Scripts/python.exe -m pytest tests -q   # 179 项通过
+
+# AI 服务测试（12 项通过、1 项跳过）
+cd ../ai-service && python -m pytest tests -q
+
+# 前端测试（20 个文件 99 项通过）与构建
+cd ../frontend && npx vitest run && npm run build
 ```
 
-已验证通过项：17 张表自动创建、登录与 refresh、RBAC 越权 403、无 token 401、
-任务状态机（含非法流转 422 / 中止必填原因）、影像上传与 SHA-256 查重 409、
+已验证通过项：Alembic 空库建表与版本升级、登录与 refresh、RBAC 越权 403、
+无 token 401、任务状态机（含非法流转 409、允许动作列表与中止必填原因）、
+工单并发状态变更防重复、影像上传与 SHA-256 查重 409、
 无权重检测 503、复核留痕、评估调用真实知识库、工单全链路时间线、报告导出、
+航点校验与派生里程/航时回填、病害时段聚合与跨页深链、
+业务列表分页信封（`items/total/page/page_size/pages`，未传分页参数时保持旧数组响应）、
+系统参数逐项生效（推理阈值随请求下发并回显、上传上限与 413 文案、3 级待复核病害建单 409、
+审计日志按保留期清理、越界写入 400）、
 前端 `vite build` 通过、全量 grep 无 mock/random/simulate 残留。
 
 ---
 
 ## 九、Docker 部署（生产 / 整体演示）
 
-```bash
-docker compose up -d --build
-```
+Windows 首次部署运行 `powershell -ExecutionPolicy Bypass -File deploy/up.ps1`，脚本在仓库根目录生成未跟踪的 `.env`，显示一次初始管理员口令，然后校验配置并执行 `docker compose up -d --build`。已有 `.env` 时可直接运行 `docker compose up -d --build`；缺少数据库或 JWT 密钥会在配置阶段报错。
 
 | 服务 | 端口 |
 | --- | --- |
-| frontend (nginx) | 8080 |
-| backend | 9000 |
-| ai-service | 8000 |
-| mysql | 3306 |
+| frontend (nginx) | 80 / 443（可用 `.env` 的 `HTTP_PORT` / `HTTPS_PORT` 改映射） |
+| backend | 仅容器内 9000 |
+| ai-service | 仅容器内 8000 |
+| mysql | 仅容器内 3306 |
 
-访问 http://localhost:8080/ 。
+**HTTPS 开关就是证书本身**：把 `fullchain.pem` 与 `privkey.pem` 放进 `deploy/certs/`（该目录内容不入版本库），前端容器启动时自动改用 TLS 模式，80 端口只跳转并保留证书校验路径；目录里没有证书就退回明文 HTTP 模式，仅供内网与整体演示。两种模式共用同一份路由与安全头片段（`deploy/nginx/`），不会行为漂移。
+
+访问 `https://<服务器>/`（有证书）或 `http://<服务器>/`（无证书）。
+完整上线步骤、证书签发与续期、备份与验收命令见 [生产上线清单](deploy/生产上线清单.md)。
 注意：三个 Dockerfile 的构建上下文都是**仓库根目录**，不要单独拷贝到子目录使用。
 权重通过 `./weights:/app/weights` 挂载，不进镜像。
 
 ---
 
-## 十、上线前必改
+## 十、生产交付边界
 
-1. `.env` 中的 `JWT_SECRET` 换成足够长的随机串（现为开发默认值）。
-2. MySQL 账号密码换成强口令，禁用 root 远程登录。
-3. 后端 `--host` 改为内网地址，前面挂 nginx 做 HTTPS 与限流。
-4. `uploads/` 定期备份，并纳入磁盘容量监控。
-5. 表结构演进切到 Alembic（当前开发期用 `create_all`）。
+1. 生产配置校验强制要求至少 32 字符的 JWT 密钥与非开发数据库口令；空库必须提供至少 16 位且含字母、数字的管理员初始口令。
+2. 容器只向公网暴露 nginx 80/443；MySQL、后端和 AI 推理服务只在容器网络访问，nginx 不对外代理 AI 原始接口。
+3. nginx 已内置 TLS（证书存在即启用）、安全响应头（`nosniff` / `SAMEORIGIN` / `Referrer-Policy` / `Permissions-Policy`）、按客户端 IP 的登录与接口限流、隐藏路径拒绝和 429 语义；`Content-Security-Policy` 与 HSTS 默认注释，需按 [生产上线清单](deploy/生产上线清单.md) 第 3、4 节在真实浏览器验证后再开启。仍由部署方负责的是：有效证书与续期、访问控制（账号只发只读或最小权限）、备份与恢复演练、监控告警。表结构由 Alembic 管理：生产容器启动前自动执行 `alembic upgrade head`，结构变更须新增迁移脚本并先在备份库演练。
+4. 模型七类检测的逐类召回率尚未达到需求验收线，检测结果必须人工复核；腾讯地图底图须由部署方提供有效 Key。
+
+崔航 A-R1 至 A-R6 的实现、测试和剩余限制见 [平台与业务流程交付记录](docs/cui-platform-delivery.md)。

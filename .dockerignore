@@ -1,0 +1,50 @@
+# 构建上下文必须是仓库根目录（见三个 Dockerfile 首行注释）。
+# 没有这个文件时，整棵仓库（约 3 GB、十万个小文件）会被送进 buildkitd，
+# 表现为构建期 `failed to receive status: rpc error ... EOF`；且运行期数据与密钥会被打进上下文。
+# 权威清单与 .gitignore 有意不同：.gitignore 对 docker build 不生效。
+
+# 版本库与本地工具目录
+.git
+.worktrees
+.superpowers
+.run
+.qoder
+.vscode
+.idea
+
+# Python：镜像内由 requirements.txt 重装，宿主机虚拟环境不进上下文
+**/.venv
+**/venv
+.training-venv
+**/__pycache__
+**/*.py[cod]
+**/*.egg-info
+**/.pytest_cache
+**/*.sqlite
+
+# Node：镜像内由 npm ci 安装
+**/node_modules
+**/.vite
+frontend/dist
+
+# 运行期数据，靠卷挂载，绝不进镜像
+backend/uploads
+backend/private_uploads
+uploads
+private_uploads
+
+# 训练产物与模型权重（权重以 ./weights 只读挂载进容器）
+training_data
+weights
+resources
+
+# 密钥与证书：只允许挂载，不允许出现在上下文里
+.env
+**/.env
+backend/.env
+frontend/.env
+deploy/certs
+
+# 日志与临时产物
+**/*.log
+tmp

@@ -1,6 +1,8 @@
 __pycache__/
 *.py[cod]
 .venv/
+.training-venv/
+training_data/
 venv/
 .env
 *.db
@@ -8,6 +10,8 @@ venv/
 uploads/
 private_uploads/
 weights/*.onnx
+weights/*.pt
+weights/*.metadata.json
 node_modules/
 dist/
 .vite/
@@ -15,3 +19,11 @@ resources/
 *.log
 .worktrees/
 .superpowers/
+.run/
+
+# 生产证书与私钥只挂载、绝不入库（详见 deploy/certs/README.md）
+deploy/certs/*
+!deploy/certs/README.md
+!deploy/certs/acme-challenge/
+deploy/certs/acme-challenge/*
+!deploy/certs/acme-challenge/.gitkeep

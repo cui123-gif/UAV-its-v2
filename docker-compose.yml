@@ -2,7 +2,9 @@
 #  UAV-ITS v2 容器编排（生产 / 整体演示）
 #  构建并启动： docker compose up -d --build
 #  停止：       docker compose down
-#  访问：       http://localhost:8080/
+#  访问：       deploy/certs/ 下放了 fullchain.pem + privkey.pem 就走 https://<服务器>/，
+#              否则退回 http://<服务器>/（仅内网/演示，公网实例必须先放证书，见 deploy/生产上线清单.md）
+#  端口：       默认占宿主 80/443；本机想避开已有服务，在 .env 里设 HTTP_PORT=8080 HTTPS_PORT=8443
 #
 #  说明：本机开发请用根目录 start.bat（直连本机 MySQL、热更新）；
 #        本文件用于需要整体打包交付或部署到服务器的场景。
@@ -21,13 +23,11 @@ services:
       --collation-server=utf8mb4_0900_ai_ci
       --default-time-zone=+08:00
     environment:
-      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-Root@uav2026}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?Set MYSQL_ROOT_PASSWORD in .env}
       MYSQL_DATABASE: uav_its
       MYSQL_USER: uav_its
-      MYSQL_PASSWORD: ${MYSQL_PASSWORD:-uavits_dev_2026}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:?Set MYSQL_PASSWORD in .env}
       TZ: Asia/Shanghai
-    ports:
-      - "3306:3306"
     volumes:
       - mysql_data:/var/lib/mysql
     healthcheck:
@@ -49,20 +49,19 @@ services:
       APP_ENV: prod
       HOST: 0.0.0.0
       PORT: 9000
-      DATABASE_URL: mysql+pymysql://uav_its:${MYSQL_PASSWORD:-uavits_dev_2026}@mysql:3306/uav_its?charset=utf8mb4
+      DATABASE_URL: mysql+pymysql://uav_its:${MYSQL_PASSWORD:?Set MYSQL_PASSWORD in .env}@mysql:3306/uav_its?charset=utf8mb4
       AI_SERVICE_URL: http://ai-service:8000
       UPLOAD_DIR: /app/uploads
       VIDEO_PRIVATE_DIR: /app/private_uploads
       VIDEO_MAX_MB: 1024
       VIDEO_MAX_SAMPLED_FRAMES: 900
       IMAGE_MAX_MB: 50
-      JWT_SECRET: ${JWT_SECRET:-please-change-this-to-a-long-random-string}
+      JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in .env}
+      BOOTSTRAP_ADMIN_PASSWORD: ${BOOTSTRAP_ADMIN_PASSWORD:-}
       JWT_ACCESS_EXPIRE_MIN: 120
       JWT_REFRESH_EXPIRE_DAYS: 7
       DEMO_LOGIN_ENABLED: "false"
       TZ: Asia/Shanghai
-    ports:
-      - "9000:9000"
     volumes:
       - uav_uploads:/app/uploads
       - uav_private_videos:/app/private_uploads
@@ -76,8 +75,6 @@ services:
     restart: unless-stopped
     environment:
       TZ: Asia/Shanghai
-    ports:
-      - "8000:8000"
     volumes:
       # 权重不进镜像：把训练好的 .onnx 放到 ./weights/ 下再启动
       # 缺失权重时 /detect 返回 503（"模型未加载"），不会伪造结果
@@ -87,13 +84,23 @@ services:
     build:
       context: .
       dockerfile: deploy/Dockerfile.frontend
+      args:
+        VITE_TENCENT_MAP_KEY: ${VITE_TENCENT_MAP_KEY:-}
     container_name: uav-its-frontend
     restart: unless-stopped
     depends_on:
       - backend
       - ai-service
+    environment:
+      TZ: Asia/Shanghai
     ports:
-      - "8080:80"
+      - "${HTTP_PORT:-80}:80"
+      - "${HTTPS_PORT:-443}:443"
+    volumes:
+      # 证书目录：fullchain.pem + privkey.pem 齐全时容器自动切 HTTPS 模式，私钥不入版本库
+      - ./deploy/certs:/etc/nginx/tls:ro
+      # certbot webroot 续期（http-01）共用同一目录挂载点
+      - ./deploy/certs/acme-challenge:/var/www/certbot:ro
 
 volumes:
   mysql_data:
