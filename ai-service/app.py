@@ -18,9 +18,11 @@ from inference import (
     CLASSES as DEFAULT_CLASSES,
     DEFAULT_CLASS_CONF,
     UnsupportedOutputLayout,
+    apply_crack_orientation,
     decode_yolo_output,
     is_vegetation,
     letterbox,
+    merge_collinear_cracks,
     nms,
     plan_tiles,
 )
@@ -40,6 +42,10 @@ TILE_OVERLAP = float(os.environ.get("TILE_OVERLAP", "0.2"))
 VEG_FILTER_ENABLED = os.environ.get("VEG_FILTER", "1") not in ("0", "false", "False")
 VEG_MAX_GREEN = float(os.environ.get("VEG_MAX_GREEN", "0.30"))
 VEG_MAX_SATURATION = float(os.environ.get("VEG_MAX_SATURATION", "0.30"))
+# 裂缝后处理：HighRPD 不区分纵横，用框内纹路方向纠偏；长裂缝跨块断裂时按共线合并
+CRACK_ORIENT_ENABLED = os.environ.get("CRACK_ORIENT", "1") not in ("0", "false", "False")
+CRACK_MERGE_ENABLED = os.environ.get("CRACK_MERGE", "1") not in ("0", "false", "False")
+CRACK_MERGE_GAP = float(os.environ.get("CRACK_MERGE_GAP", "12"))
 
 # 与后端 app/core/constants.py 的 CATEGORIES 保持一致
 MODEL_SOURCE = os.environ.get(
@@ -114,6 +120,8 @@ def health():
                    "overlap": TILE_OVERLAP},
         "veg_filter": {"enabled": VEG_FILTER_ENABLED, "max_green": VEG_MAX_GREEN,
                        "max_saturation": VEG_MAX_SATURATION},
+        "crack_post": {"orient": CRACK_ORIENT_ENABLED, "merge": CRACK_MERGE_ENABLED,
+                       "merge_gap": CRACK_MERGE_GAP},
         "time": time.strftime("%Y-%m-%d %H:%M:%S"),
     }
 
@@ -171,6 +179,9 @@ async def detect(file: UploadFile = File(...), conf: float | None = Form(None),
     if VEG_FILTER_ENABLED:
         kept = [d for d in kept
                 if not is_vegetation(frame, d["xyxy"], VEG_MAX_GREEN, VEG_MAX_SATURATION)]
+    kept = apply_crack_orientation(kept, frame, CRACK_ORIENT_ENABLED)
+    if CRACK_MERGE_ENABLED:
+        kept = merge_collinear_cracks(kept, max_gap=CRACK_MERGE_GAP)
     detections = []
     for d in kept:
         x1, y1, x2, y2 = d["xyxy"]

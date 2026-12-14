@@ -4,9 +4,12 @@ import pytest
 from inference import (
     CLASSES,
     UnsupportedOutputLayout,
+    apply_crack_orientation,
+    crack_orientation,
     decode_yolo_output,
     is_vegetation,
     letterbox,
+    merge_collinear_cracks,
     plan_tiles,
 )
 
@@ -66,3 +69,41 @@ def test_vegetation_filter_drops_grass_box_and_keeps_asphalt_box():
     asphalt[:, :] = (120, 120, 120)
     assert is_vegetation(grass, (10, 10, 90, 90)) is True
     assert is_vegetation(asphalt, (10, 10, 90, 90)) is False
+
+
+def test_crack_orientation_reads_dominant_line_direction():
+    # 深灰底 + 黑色竖线 = 纵向裂缝
+    frame = np.full((200, 200, 3), 150, dtype=np.uint8)
+    frame[:, 98:102] = 20
+    assert crack_orientation(frame, (20, 20, 180, 180)) == "longitudinal_crack"
+
+    # 同一画面旋转 90 度 = 横向裂缝
+    rotated = np.full((200, 200, 3), 150, dtype=np.uint8)
+    rotated[98:102, :] = 20
+    assert crack_orientation(rotated, (20, 20, 180, 180)) == "transverse_crack"
+
+
+def test_apply_crack_orientation_relabels_only_cracks():
+    frame = np.full((200, 200, 3), 150, dtype=np.uint8)
+    frame[98:102, :] = 20
+    dets = [
+        {"label": 0, "cls": "longitudinal_crack", "conf": 0.4, "xyxy": (20, 20, 180, 180)},
+        {"label": 3, "cls": "pothole", "conf": 0.5, "xyxy": (20, 20, 180, 180)},
+    ]
+    out = apply_crack_orientation(dets, frame, enabled=True)
+    assert out[0]["cls"] == "transverse_crack" and out[0]["label"] == 1
+    assert out[1]["cls"] == "pothole"
+
+
+def test_merge_collinear_cracks_joins_split_segments():
+    dets = [
+        {"label": 0, "cls": "longitudinal_crack", "conf": 0.40, "xyxy": (10, 10, 20, 60)},
+        {"label": 0, "cls": "longitudinal_crack", "conf": 0.30, "xyxy": (11, 65, 21, 120)},
+        {"label": 3, "cls": "pothole", "conf": 0.50, "xyxy": (100, 100, 140, 140)},
+    ]
+    out = merge_collinear_cracks(dets, max_gap=12)
+    cracks = [d for d in out if d["cls"] == "longitudinal_crack"]
+    assert len(cracks) == 1
+    assert cracks[0]["xyxy"] == (10, 10, 21, 120)
+    assert cracks[0]["conf"] == 0.40
+    assert any(d["cls"] == "pothole" for d in out)

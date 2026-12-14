@@ -154,3 +154,118 @@ def is_vegetation(frame: np.ndarray, xyxy, max_green: float = 0.30,
     hue, sat = hsv[..., 0], hsv[..., 1]
     green_ratio = float(((hue >= 35) & (hue <= 85) & (sat > 60)).mean())
     return green_ratio >= max_green or float(sat.mean()) >= max_saturation * 255
+
+
+CRACK_CLASSES = ("longitudinal_crack", "transverse_crack")
+
+
+def _clip_box(xyxy, width: int, height: int) -> tuple[int, int, int, int] | None:
+    x1, y1, x2, y2 = (int(round(v)) for v in xyxy)
+    x1, y1 = max(0, x1), max(0, y1)
+    x2, y2 = min(width, max(x1 + 1, x2)), min(height, max(y1 + 1, y2))
+    if x2 - x1 < 3 or y2 - y1 < 3:
+        return None
+    return x1, y1, x2, y2
+
+
+def crack_orientation(frame: np.ndarray, xyxy, min_votes: int = 2) -> str | None:
+    """用框内直线投票判断裂缝走向：纵向缝隙沿图像竖轴，横向缝隙沿横轴。
+
+    HighRPD 的 line 标注不分纵横，模型容易把两者混淆。这里对检测框做
+    Canny + HoughLinesP，仅当某一方向的票数占绝对优势（>=2 倍）时才改写，
+    方向不明确时返回 None 表示保留模型原判。
+    """
+    height, width = frame.shape[:2]
+    box = _clip_box(xyxy, width, height)
+    if not box:
+        return None
+    x1, y1, x2, y2 = box
+    crop = frame[y1:y2, x1:x2]
+    gray = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY)
+    gray = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8)).apply(gray)
+    edges = cv2.Canny(gray, 50, 150)
+    min_len = max(8, int(min(crop.shape[:2]) * 0.5))
+    lines = cv2.HoughLinesP(edges, 1, np.pi / 180, threshold=12,
+                            minLineLength=min_len, maxLineGap=6)
+    if lines is None:
+        return None
+    vertical = horizontal = 0
+    for line in lines[:, 0]:
+        dx = abs(int(line[2]) - int(line[0]))
+        dy = abs(int(line[3]) - int(line[1]))
+        if max(dx, dy) < 4:
+            continue
+        if dy >= dx * 1.5:
+            vertical += 1
+        elif dx >= dy * 1.5:
+            horizontal += 1
+    if vertical + horizontal < min_votes:
+        return None
+    if vertical >= horizontal * 2:
+        return "longitudinal_crack"
+    if horizontal >= vertical * 2:
+        return "transverse_crack"
+    return None
+
+
+def apply_crack_orientation(detections: list[dict], frame: np.ndarray,
+                            enabled: bool = True) -> list[dict]:
+    """按框内纹理方向纠正纵/横裂缝标签，其余类别原样保留。"""
+    if not enabled:
+        return detections
+    for det in detections:
+        if det["cls"] not in CRACK_CLASSES:
+            continue
+        decided = crack_orientation(frame, det["xyxy"])
+        if decided and decided != det["cls"]:
+            det["cls"] = decided
+            det["label"] = CLASSES.index(decided)
+    return detections
+
+
+def _axis_of(xyxy) -> str:
+    x1, y1, x2, y2 = xyxy
+    return "v" if (y2 - y1) >= (x2 - x1) else "h"
+
+
+def merge_collinear_cracks(detections: list[dict], max_gap: float = 12.0,
+                           min_overlap: float = 0.5) -> list[dict]:
+    """把同方向、首尾相接的裂缝框合并，避免长裂缝被切块边界切成多段。"""
+    cracks = [d for d in detections if d["cls"] in CRACK_CLASSES]
+    others = [d for d in detections if d["cls"] not in CRACK_CLASSES]
+    if len(cracks) < 2:
+        return detections
+
+    merged = True
+    while merged:
+        merged = False
+        for i in range(len(cracks)):
+            if merged:
+                break
+            for j in range(i + 1, len(cracks)):
+                a, b = cracks[i], cracks[j]
+                if a["cls"] != b["cls"]:
+                    continue
+                axis = _axis_of(a["xyxy"])
+                if _axis_of(b["xyxy"]) != axis:
+                    continue
+                ax1, ay1, ax2, ay2 = a["xyxy"]
+                bx1, by1, bx2, by2 = b["xyxy"]
+                if axis == "v":
+                    gap = max(0.0, max(ay1, by1) - min(ay2, by2))
+                    ov = min(ax2, bx2) - max(ax1, bx1)
+                    base = min(ax2 - ax1, bx2 - bx1)
+                else:
+                    gap = max(0.0, max(ax1, bx1) - min(ax2, bx2))
+                    ov = min(ay2, by2) - max(ay1, by1)
+                    base = min(ay2 - ay1, by2 - by1)
+                if base <= 0 or gap > max_gap or ov / base < min_overlap:
+                    continue
+                union = (min(ax1, bx1), min(ay1, by1), max(ax2, bx2), max(ay2, by2))
+                keep, drop = (a, b) if a["conf"] >= b["conf"] else (b, a)
+                keep["xyxy"] = union
+                keep["conf"] = max(a["conf"], b["conf"])
+                cracks.remove(drop)
+                merged = True
+                break
+    return cracks + others
