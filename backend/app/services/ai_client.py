@@ -19,7 +19,7 @@ def health() -> dict:
         return r.json()
 
 
-def detect_image(storage_abs_path: str, conf: float = 0.35, iou: float = 0.45) -> list[dict]:
+def detect_image(storage_abs_path: str, conf: float = 0.15, iou: float = 0.45) -> list[dict]:
     """对单张影像做推理，返回 detections 列表：[{cls, conf, bbox:[x,y,w,h], category}]。"""
     with open(storage_abs_path, "rb") as f:
         files = {"file": (storage_abs_path.split("/")[-1], f.read())}

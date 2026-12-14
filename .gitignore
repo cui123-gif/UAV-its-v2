@@ -7,7 +7,8 @@ venv/
 *.onnx
 uploads/
 private_uploads/
-weights/*.onnx
+# 权重走 Git LFS，见 .gitattributes；允许登记 4 类模型
+!weights/road_damage_4cls_yolov8s_896.onnx
 node_modules/
 dist/
 .vite/

@@ -25,6 +25,10 @@ class Settings(BaseSettings):
     jwt_refresh_expire_days: int = 7
 
     ai_service_url: str = "http://127.0.0.1:8000"
+    ai_conf_threshold: float = 0.15
+    ai_iou_threshold: float = 0.45
+    video_dedup_iou: float = 0.50
+    video_dedup_ratio: float = 0.70
     llm_enabled: bool = False
     llm_base_url: str = "https://api.deepseek.com/v1"
     llm_api_key: str = ""

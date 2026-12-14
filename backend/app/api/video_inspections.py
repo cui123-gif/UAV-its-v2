@@ -42,7 +42,7 @@ def upload_video(
     request: Request,
     file: UploadFile = File(...),
     task_id: int = Form(...),
-    sample_interval_seconds: float = Form(2.0, ge=0.5, le=30.0),
+    sample_interval_seconds: float = Form(0.5, ge=0.5, le=30.0),
     db: Session = Depends(get_db),
     user=Depends(require_perm("video:write")),
 ):

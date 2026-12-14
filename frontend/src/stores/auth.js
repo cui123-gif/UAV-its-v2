@@ -40,6 +40,14 @@ export const useAuthStore = defineStore('auth', {
     },
     async loadMe() {
       const me = await authApi.me()
+      // 初始密码未修改时后端仅放行 recovery 接口，权限接口会返回 403，
+      // 此时先落地用户信息，由 MainLayout 弹窗强制改密，改完后再拉权限。
+      if (me.must_change_password) {
+        this.user = me
+        this.perms = []
+        localStorage.setItem('uav_user', JSON.stringify(this.user))
+        return this.user
+      }
       const perms = await metaApi.myPerms()
       this.user = { ...me, role_name: perms.role_name }
       this.perms = perms.perms
