@@ -5,53 +5,56 @@
          @pointerdown.prevent="onPointerDown" @keydown.enter.prevent="toggle" @keydown.space.prevent="toggle">
       <svg class="ai-pet__body" viewBox="0 0 120 120" aria-hidden="true">
         <defs>
-          <linearGradient id="pet-head" x1="0" y1="0" x2="1" y2="1">
-            <stop offset="0" stop-color="#1a6f9c" />
-            <stop offset="0.55" stop-color="#0d4a72" />
-            <stop offset="1" stop-color="#082f4d" />
+          <radialGradient id="pet-body" cx="0.34" cy="0.26" r="0.9">
+            <stop offset="0" stop-color="#a5f3ff" />
+            <stop offset="0.42" stop-color="#57a5ff" />
+            <stop offset="1" stop-color="#7d63ff" />
+          </radialGradient>
+          <linearGradient id="pet-star" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0" stop-color="#ffffff" />
+            <stop offset="1" stop-color="#cdf3ff" />
           </linearGradient>
-          <linearGradient id="pet-face" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0" stop-color="#06263c" />
-            <stop offset="1" stop-color="#04182a" />
-          </linearGradient>
+          <radialGradient id="pet-aura" cx="0.5" cy="0.5" r="0.5">
+            <stop offset="0" stop-color="#67d9ff" stop-opacity="0.42" />
+            <stop offset="1" stop-color="#67d9ff" stop-opacity="0" />
+          </radialGradient>
+          <filter id="pet-soft" x="-60%" y="-60%" width="220%" height="220%">
+            <feGaussianBlur stdDeviation="2.4" />
+          </filter>
         </defs>
 
-        <ellipse class="ai-pet__shadow" cx="60" cy="108" rx="24" ry="4.4" />
+        <!-- 柔和光晕与投影 -->
+        <ellipse class="ai-pet__aura" cx="60" cy="60" rx="47" ry="47" />
+        <ellipse class="ai-pet__ground" cx="60" cy="106" rx="25" ry="4.6" />
 
-        <line class="ai-pet__antenna" x1="60" y1="20" x2="60" y2="9" />
-        <circle class="ai-pet__signal" cx="60" cy="7.4" r="4.6" />
+        <!-- 右上角星芒 -->
+        <path class="ai-pet__star" d="M92 12 l2.6 6.4 6.4 2.6 -6.4 2.6 -2.6 6.4 -2.6 -6.4 -6.4 -2.6 6.4 -2.6 z" />
 
-        <rect class="ai-pet__head" x="17" y="19" width="86" height="76" rx="27" />
-        <circle class="ai-pet__ear" cx="19" cy="53" r="6.4" />
-        <circle class="ai-pet__ear" cx="101" cy="53" r="6.4" />
+        <!-- 圆润主体与高光 -->
+        <circle class="ai-pet__head" cx="60" cy="60" r="38" />
+        <ellipse class="ai-pet__shine" cx="45" cy="37" rx="16" ry="9.5" />
 
-        <rect class="ai-pet__face" x="25" y="30" width="70" height="54" rx="21" />
-
-        <g transform="translate(45 55)">
+        <!-- 眼睛：外层眨眼，内层瞳孔跟随 -->
+        <g transform="translate(47 59)">
           <g class="ai-pet__eye">
-            <ellipse class="ai-pet__eyeball" rx="11.6" ry="12.4" />
-            <g class="ai-pet__pupils" :transform="`translate(${pupil.x} ${pupil.y})`">
-              <circle class="ai-pet__pupil" r="5.8" />
-              <circle class="ai-pet__glint" cx="-2.1" cy="-2.2" r="1.9" />
+            <g class="ai-pet__pupils" :transform="`translate(${pupil.x * 0.6} ${pupil.y * 0.6})`">
+              <circle class="ai-pet__pupil" r="5.6" />
+              <circle class="ai-pet__glint" cx="-1.8" cy="-2" r="1.7" />
             </g>
           </g>
         </g>
-        <g transform="translate(75 55)">
+        <g transform="translate(73 59)">
           <g class="ai-pet__eye">
-            <ellipse class="ai-pet__eyeball" rx="11.6" ry="12.4" />
-            <g class="ai-pet__pupils" :transform="`translate(${pupil.x} ${pupil.y})`">
-              <circle class="ai-pet__pupil" r="5.8" />
-              <circle class="ai-pet__glint" cx="-2.1" cy="-2.2" r="1.9" />
+            <g class="ai-pet__pupils" :transform="`translate(${pupil.x * 0.6} ${pupil.y * 0.6})`">
+              <circle class="ai-pet__pupil" r="5.6" />
+              <circle class="ai-pet__glint" cx="-1.8" cy="-2" r="1.7" />
             </g>
           </g>
         </g>
 
-        <ellipse class="ai-pet__blush" cx="34" cy="73" rx="6.2" ry="3.6" />
-        <ellipse class="ai-pet__blush" cx="86" cy="73" rx="6.2" ry="3.6" />
-        <path class="ai-pet__mouth" d="M53 76 q7 6.5 14 0" />
-
-        <rect class="ai-pet__foot" x="39" y="96" width="15" height="9" rx="4.5" />
-        <rect class="ai-pet__foot" x="66" y="96" width="15" height="9" rx="4.5" />
+        <path class="ai-pet__mouth" d="M51 73 q9 7 18 0" />
+        <ellipse class="ai-pet__cheek" cx="33" cy="70" rx="5" ry="3" />
+        <ellipse class="ai-pet__cheek" cx="87" cy="70" rx="5" ry="3" />
       </svg>
       <span class="ai-pet__label">小路</span>
     </div>
@@ -140,7 +143,7 @@ const selectedTaskId = ref(null)
 const { history, add, clear } = useAiHistory(props.userId)
 
 // ---- 桌宠：拖动、位置记忆、眼睛跟随 ----
-const PET_SIZE = 108
+const PET_SIZE = 112
 const PET_STORAGE = 'uavits_ai_pet_pos'
 const pos = reactive({ x: 0, y: 0 })
 const pupil = ref({ x: 0, y: 0 })

@@ -1,6 +1,22 @@
 <template>
   <div class="business-page">
-    <header class="business-hero">
+    <header class="business-hero order-hero">
+      <div class="order-fx" aria-hidden="true">
+        <svg class="order-fx__pipe" viewBox="0 0 600 120" preserveAspectRatio="xMidYMid meet">
+          <path class="order-fx__line" d="M20 90 L140 55 L260 80 L380 40 L520 62"
+                fill="none" stroke="#4cf3c4" stroke-width="1.4" stroke-dasharray="7 9" />
+          <circle class="order-fx__node order-fx__node--1" cx="20" cy="90" r="3.4" />
+          <circle class="order-fx__node order-fx__node--2" cx="140" cy="55" r="3.4" />
+          <circle class="order-fx__node order-fx__node--3" cx="260" cy="80" r="3.4" />
+          <circle class="order-fx__node order-fx__node--4" cx="380" cy="40" r="3.4" />
+          <circle class="order-fx__node order-fx__node--5" cx="520" cy="62" r="3.4" />
+          <circle class="order-fx__dot" r="3" fill="#4cf3c4">
+            <animateMotion dur="7s" repeatCount="indefinite"
+                           path="M20 90 L140 55 L260 80 L380 40 L520 62" />
+          </circle>
+        </svg>
+        <span class="order-fx__ticks"></span>
+      </div>
       <div>
         <span class="business-hero__eyebrow">UAV-ITS / MAINTENANCE ORDER</span>
         <h1>养护工单</h1>
@@ -376,5 +392,74 @@ onMounted(load)
 @media (max-width: 760px) {
   .order-stats { grid-template-columns: 1fr; }
   .stage { flex: 1 1 45%; }
+}
+</style>
+
+<style scoped>
+.order-hero {
+  position: relative;
+  overflow: hidden;
+  background:
+    radial-gradient(circle at 68% 34%, rgba(76, 243, 196, .10), transparent 50%),
+    linear-gradient(118deg, #071a1c, #0a2428 56%, #061517);
+}
+.order-hero > div:not(.order-fx) { position: relative; z-index: 2; }
+.order-fx { position: absolute; inset: 0; z-index: 0; pointer-events: none; overflow: hidden; }
+.order-fx__pipe {
+  position: absolute;
+  left: 40%;
+  top: 50%;
+  width: 52%;
+  transform: translateY(-50%);
+  opacity: .5;
+  overflow: visible;
+}
+.order-fx__line {
+  animation: order-flow 3.5s linear infinite;
+}
+.order-fx__node {
+  fill: #4cf3c4;
+  opacity: .25;
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: order-node 4s ease-in-out infinite;
+}
+.order-fx__node--2 { animation-delay: .5s; }
+.order-fx__node--3 { animation-delay: 1s; }
+.order-fx__node--4 { animation-delay: 1.5s; }
+.order-fx__node--5 { animation-delay: 2s; }
+.order-fx__dot { filter: drop-shadow(0 0 3px rgba(76, 243, 196, .8)); }
+.order-fx__ticks {
+  position: absolute;
+  left: 5%;
+  bottom: 10px;
+  width: 36%;
+  height: 1px;
+  background: repeating-linear-gradient(90deg, rgba(76, 243, 196, .55) 0 1px, transparent 1px 7px);
+  animation: order-ticks 4.2s ease-in-out infinite;
+}
+@keyframes order-flow {
+  from { stroke-dashoffset: 0; }
+  to { stroke-dashoffset: -64; }
+}
+@keyframes order-node {
+  0%, 100% { opacity: .25; transform: scale(.8); }
+  18%, 55% { opacity: 1; transform: scale(1.7); }
+  76% { opacity: .35; transform: scale(1); }
+}
+@keyframes order-ticks {
+  0%, 100% { opacity: .25; }
+  50% { opacity: .9; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .order-fx__line,
+  .order-fx__node,
+  .order-fx__ticks { animation: none; }
+  .order-fx__node { opacity: .85; transform: none; }
+  .order-fx__dot { display: none; }
+}
+@media (max-width: 900px) {
+  .order-fx__pipe { display: none; }
+  .order-fx__ticks { width: 62%; }
 }
 </style>

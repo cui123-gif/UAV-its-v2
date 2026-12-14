@@ -1,6 +1,16 @@
 <template>
   <div class="business-page">
-    <header class="business-hero road-hero" :style="heroStyle">
+    <header class="business-hero road-hero">
+      <div class="road-fx" aria-hidden="true">
+        <svg class="road-fx__map" viewBox="0 0 1200 160" preserveAspectRatio="xMidYMid slice">
+          <path class="road-fx__edge" d="M-40 132 C 200 120 340 48 560 76 S 900 138 1240 40" />
+          <path class="road-fx__edge road-fx__edge--2" d="M-40 148 C 200 136 340 64 560 92 S 900 154 1240 56" />
+          <path class="road-fx__center" d="M-40 140 C 200 128 340 56 560 84 S 900 146 1240 48" />
+          <circle class="road-fx__pile" cx="300" cy="80" r="2.6" />
+          <circle class="road-fx__pile" cx="640" cy="98" r="2.6" style="animation-delay: .9s" />
+          <circle class="road-fx__pile" cx="980" cy="86" r="2.6" style="animation-delay: 1.8s" />
+        </svg>
+      </div>
       <div>
         <span class="business-hero__eyebrow">UAV-ITS / ROAD ASSET</span>
         <h1>路段管理</h1>
@@ -142,15 +152,6 @@ import { Plus, Refresh } from '@element-plus/icons-vue'
 import { roadsApi } from '@/api/business'
 import { prepareCrudPayload } from '@/components/crudForm'
 import { useAuthStore } from '@/stores/auth'
-import roadHero from '@/assets/road-hero-mountain-v2.jpg'
-
-const heroStyle = {
-  backgroundImage: `linear-gradient(90deg, rgba(4, 15, 26, .96) 0%, rgba(5, 19, 32, .86) 30%, rgba(5, 19, 32, .32) 60%, rgba(5, 19, 32, .12) 100%), url(${roadHero})`,
-  backgroundSize: 'cover',
-  backgroundPosition: 'center 58%',
-  backgroundRepeat: 'no-repeat',
-  minHeight: '148px',
-}
 
 const auth = useAuthStore()
 const rows = ref([])
@@ -322,5 +323,80 @@ onMounted(load)
 }
 @media (max-width: 600px) {
   .road-stats { grid-template-columns: 1fr; }
+}
+</style>
+
+<style scoped>
+/* ---- 路段：蜿蜒公路流线 + 里程桩 ---- */
+.road-hero {
+  position: relative;
+  overflow: hidden;
+  min-height: 148px;
+  background:
+    radial-gradient(circle at 78% 82%, rgba(46, 230, 176, .12), transparent 46%),
+    radial-gradient(circle at 12% 10%, rgba(37, 217, 255, .12), transparent 50%),
+    linear-gradient(118deg, #041a1f 0%, #06292f 54%, #03131a 100%);
+}
+.road-hero::after {
+  content: '';
+  position: absolute;
+  left: 4%;
+  right: 3%;
+  bottom: 0;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, rgba(46, 230, 176, .4), transparent);
+}
+.road-hero > div:not(.road-fx) { position: relative; z-index: 2; }
+.road-fx {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+.road-fx__map {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: .75;
+}
+.road-fx__edge {
+  fill: none;
+  stroke: rgba(96, 220, 245, .5);
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-dasharray: 7 6;
+  animation: road-flow 10s linear infinite;
+}
+.road-fx__edge--2 {
+  stroke: rgba(96, 220, 245, .26);
+  animation-duration: 14s;
+  animation-direction: reverse;
+}
+.road-fx__center {
+  fill: none;
+  stroke: rgba(178, 250, 255, .8);
+  stroke-width: 1;
+  stroke-dasharray: 15 13;
+  animation: road-flow 5s linear infinite;
+}
+@keyframes road-flow { to { stroke-dashoffset: -120; } }
+.road-fx__pile {
+  fill: #6ff3cf;
+  filter: drop-shadow(0 0 5px rgba(46, 230, 176, .8));
+  animation: road-pile 2.8s ease-in-out infinite;
+}
+@keyframes road-pile {
+  0%, 100% { opacity: .3; }
+  50% { opacity: 1; }
+}
+@media (max-width: 1000px) {
+  .road-fx__map { opacity: .45; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .road-fx__edge,
+  .road-fx__center,
+  .road-fx__pile { animation: none; }
 }
 </style>
