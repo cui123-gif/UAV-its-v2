@@ -1,4 +1,4 @@
-"""批量推理编排：线程池并发调用 ai-service，写回影像检测状态与任务进度。
+﻿"""批量推理编排：线程池并发调用 ai-service，写回影像检测状态与任务进度。
 
 无权重时 ai-client 抛 503，本层记录失败状态但不伪造结果。
 """
@@ -52,7 +52,7 @@ def save_detections(db: Session, image: Image, raw: list[dict], *, commit: bool 
     return saved
 
 
-def detect_one(db: Session, image: Image, conf: float = 0.35, iou: float = 0.45) -> list[dict]:
+def detect_one(db: Session, image: Image, conf: float = 0.15, iou: float = 0.45) -> list[dict]:
     """对单张影像推理并落库；返回检测结果 dict 列表。"""
     image.detect_status = "detecting"
     db.commit()
@@ -60,7 +60,7 @@ def detect_one(db: Session, image: Image, conf: float = 0.35, iou: float = 0.45)
     return [d.to_dict() for d in save_detections(db, image, raw)]
 
 
-def detect_batch(db: Session, task: Task, conf: float = 0.35, iou: float = 0.45) -> dict:
+def detect_batch(db: Session, task: Task, conf: float = 0.15, iou: float = 0.45) -> dict:
     """批量推理一个任务下所有未检测影像。返回统计，不伪造成功数。"""
     images = db.query(Image).filter(
         Image.task_id == task.id, Image.detect_status.in_(["undetected", "failed"])

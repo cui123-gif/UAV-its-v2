@@ -41,7 +41,7 @@ def get_detection(pk: int, db: Session = Depends(get_db), _u=Depends(get_current
 
 
 @router.post("/detect/image/{image_id}")
-def detect_image(image_id: int, request: Request, conf: float = 0.35, iou: float = 0.45,
+def detect_image(image_id: int, request: Request, conf: float = 0.15, iou: float = 0.45,
                  db: Session = Depends(get_db), user=Depends(require_perm("detect:trigger"))):
     img = db.get(Image, image_id)
     if not img:
@@ -59,7 +59,7 @@ def detect_image(image_id: int, request: Request, conf: float = 0.35, iou: float
 
 
 @router.post("/detect/task/{task_id}")
-def detect_task(task_id: int, request: Request, conf: float = 0.35, iou: float = 0.45,
+def detect_task(task_id: int, request: Request, conf: float = 0.15, iou: float = 0.45,
                 db: Session = Depends(get_db), user=Depends(require_perm("detect:trigger"))):
     task = db.get(Task, task_id)
     if not task:

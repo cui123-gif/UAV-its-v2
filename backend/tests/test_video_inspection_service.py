@@ -57,6 +57,8 @@ def configure(monkeypatch, tmp_path):
     private.mkdir(); public.mkdir()
     test_settings = SimpleNamespace(
         video_private_path=private, upload_path=public, video_max_sampled_frames=10,
+        ai_conf_threshold=0.30, ai_iou_threshold=0.45,
+        video_dedup_iou=0.50, video_dedup_ratio=0.70,
     )
     monkeypatch.setattr(video_inspection, "settings", test_settings)
     monkeypatch.setattr(storage, "settings", test_settings)
@@ -74,7 +76,11 @@ def test_process_video_persists_only_positive_sampled_frames(tmp_path, monkeypat
 
     def detector(_path, **_kwargs):
         calls["count"] += 1
-        return raw_detection() if calls["count"] in {1, 3} else []
+        if calls["count"] not in {1, 3}:
+            return []
+        # 两帧病害位置不同，避免被帧间去重判定为同一画面
+        x = 0.1 if calls["count"] == 1 else 0.6
+        return [{"cls": "surface_damage", "conf": 0.91, "bbox": [x, 0.2, 0.3, 0.2]}]
 
     video_inspection.process_video_job(job_id, session_factory=Session, detector=detector)
 
@@ -174,9 +180,10 @@ def test_completed_job_cannot_be_processed_twice(tmp_path, monkeypatch):
 
     with Session() as db:
         assert db.get(VideoInspectionJob, job_id).status == "completed"
-        assert db.query(Image).count() == 3
-        assert db.query(Detection).count() == 3
-        assert db.query(VideoJobFrame).count() == 3
+        # 3 帧病害位置完全一致，帧间去重后仅保留 1 张
+        assert db.query(Image).count() == 1
+        assert db.query(Detection).count() == 1
+        assert db.query(VideoJobFrame).count() == 1
 
 
 def test_recovery_resubmits_queued_jobs_and_fails_interrupted_jobs(tmp_path, monkeypatch):
@@ -208,9 +215,9 @@ def test_cleanup_refuses_results_that_entered_manual_review(tmp_path, monkeypatc
         with pytest.raises(video_inspection.ProtectedVideoResultsError):
             video_inspection.cleanup_job_results(db, job)
 
-        assert db.query(Image).count() == 3
-        assert db.query(Detection).count() == 3
-        assert db.query(VideoJobFrame).count() == 3
+        assert db.query(Image).count() == 1
+        assert db.query(Detection).count() == 1
+        assert db.query(VideoJobFrame).count() == 1
 
 
 def test_downstream_write_is_rejected_after_retry_claim(tmp_path, monkeypatch):

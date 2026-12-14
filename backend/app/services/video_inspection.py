@@ -66,6 +66,34 @@ def _progress(frame_index: int, total_frames: int, sampled: int) -> int:
     return min(99, max(1, int(sampled / max(1, settings.video_max_sampled_frames) * 100)))
 
 
+def _iou(a: list[float], b: list[float]) -> float:
+    ax1, ay1, aw, ah = a
+    bx1, by1, bw, bh = b
+    ix = max(0.0, min(ax1 + aw, bx1 + bw) - max(ax1, bx1))
+    iy = max(0.0, min(ay1 + ah, by1 + bh) - max(ay1, by1))
+    inter = ix * iy
+    union = aw * ah + bw * bh - inter
+    return inter / union if union > 0 else 0.0
+
+
+def _is_repeat_frame(raw: list[dict], previous: list[dict]) -> bool:
+    """当前帧病害与上一张已保存帧高度重合时判定为重复，避免同一病害刷屏。"""
+    if not previous or not raw:
+        return False
+    matched = 0
+    for det in raw:
+        box = det.get("bbox") or []
+        if len(box) != 4:
+            continue
+        for old in previous:
+            old_box = old.get("bbox") or []
+            if old.get("cls") == det.get("cls") and len(old_box) == 4 \
+                    and _iou(box, old_box) >= settings.video_dedup_iou:
+                matched += 1
+                break
+    return matched / len(raw) >= settings.video_dedup_ratio
+
+
 def process_video_job(
     job_id: int,
     session_factory=SessionLocal,
@@ -104,6 +132,7 @@ def process_video_job(
         interval_frames = max(1, round(fps * float(job.sample_interval_seconds)))
         frame_index = -1
         result_ids: list[int] = []
+        last_saved: list[dict] = []
 
         while job.sampled_frames < settings.video_max_sampled_frames:
             ok, frame = capture.read()
@@ -126,11 +155,14 @@ def process_video_job(
                 ) as temp:
                     temp.write(buffer.tobytes())
                     temp_name = temp.name
-                raw = detector(temp_name, conf=0.35, iou=0.45)
+                raw = detector(temp_name, conf=settings.ai_conf_threshold,
+                               iou=settings.ai_iou_threshold)
             finally:
                 if temp_name:
                     Path(temp_name).unlink(missing_ok=True)
             if not raw:
+                continue
+            if _is_repeat_frame(raw, last_saved):
                 continue
 
             height, width = frame.shape[:2]
@@ -152,6 +184,7 @@ def process_video_job(
             result_ids.append(image.id)
             job.result_image_ids = json.dumps(result_ids)
             db.commit()
+            last_saved = raw
             uncommitted_image_path = None
 
         job.status = "completed"
