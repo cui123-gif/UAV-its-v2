@@ -77,27 +77,3 @@ button,input { font:inherit; } button { cursor:pointer; }
 .layout{--el-bg-color:#0d2238;--el-bg-color-overlay:#102a42;--el-fill-color-blank:#0d2238;--el-fill-color-light:#15334e;--el-fill-color-lighter:#143047;--el-border-color:#21435e;--el-border-color-light:#1b3c55;--el-border-color-lighter:#17364e;--el-text-color-primary:#e5f4fb;--el-text-color-regular:#b6d0df;--el-text-color-secondary:#7c9cb0}.layout .el-table{--el-table-bg-color:#0b2237;--el-table-tr-bg-color:#0b2237;--el-table-header-bg-color:#14334c;--el-table-row-hover-bg-color:#16405c;--el-table-border-color:#224760;--el-table-text-color:#c9e0eb;--el-table-header-text-color:#8fb5c9;background:#0b2237;color:#c9e0eb}.layout .el-table th.el-table__cell{background:#14334c}.layout .el-table td.el-table__cell{background:#0b2237}.layout .el-table .el-table__empty-block{background:#0b2237}.layout .el-card,.layout .el-descriptions{background:#0d2238;color:#d6ebf5;border-color:#21435e}.layout .el-card__header{border-color:#21435e}.layout .el-input__wrapper,.layout .el-select__wrapper{background:#0d2a42;box-shadow:0 0 0 1px #2a536d inset}.layout .el-input__inner{color:#d8edf6}.layout .page-card{background:linear-gradient(155deg,#0d263d,#091b2e);border-color:#254c68;border-radius:12px}
 
 /* 小路桌宠（可拖动、眨眼、眼睛跟随） */
-.ai-pet{position:fixed;z-index:2201;width:108px;height:108px;display:grid;place-items:center;cursor:grab;user-select:none;touch-action:none}
-.ai-pet--drag{cursor:grabbing}
-.ai-pet:focus-visible{outline:2px solid #35dfff;outline-offset:5px;border-radius:24px}
-.ai-pet__body{width:100%;height:100%;overflow:visible;filter:drop-shadow(0 10px 18px rgba(0,120,180,.32));animation:ai-pet-float 4.6s ease-in-out infinite}
-.ai-pet:hover .ai-pet__body{filter:drop-shadow(0 12px 24px rgba(35,210,255,.48))}
-.ai-pet__head{fill:url(#pet-head);stroke:rgba(86,222,255,.55);stroke-width:1.6}
-.ai-pet__face{fill:url(#pet-face)}
-.ai-pet__antenna{stroke:#5fd9f5;stroke-width:2.6;stroke-linecap:round}
-.ai-pet__signal{fill:#7ef0ff;animation:ai-pet-signal 2.4s ease-in-out infinite}
-.ai-pet__ear{fill:#0a3350;stroke:rgba(86,222,255,.45);stroke-width:1.4}
-.ai-pet__eyeball{fill:#eafcff}
-.ai-pet__eye{transform-box:fill-box;transform-origin:center;animation:ai-pet-blink 6.4s ease-in-out infinite}
-.ai-pet__pupil{fill:#083650}
-.ai-pet__glint{fill:#fff;opacity:.9}
-.ai-pet__blush{fill:#ff8fa4;opacity:.42}
-.ai-pet__mouth{fill:none;stroke:#7fe8ff;stroke-width:2;stroke-linecap:round}
-.ai-pet__foot{fill:#0d3f5e;stroke:rgba(86,222,255,.45);stroke-width:1.2}
-.ai-pet__shadow{fill:rgba(38,200,255,.22)}
-.ai-pet__label{position:absolute;bottom:-6px;left:50%;transform:translateX(-50%);padding:2px 9px;border:1px solid rgba(62,206,245,.35);border-radius:9px;background:rgba(6,29,47,.9);color:#8fe9ff;font-size:10px;letter-spacing:2px;white-space:nowrap;opacity:0;transition:opacity .2s}
-.ai-pet:hover .ai-pet__label{opacity:1}
-@keyframes ai-pet-float{0%,100%{transform:translateY(0)}50%{transform:translateY(-3px)}}
-@keyframes ai-pet-blink{0%,84%,100%{transform:scaleY(1)}88%,92%{transform:scaleY(.14)}}
-@keyframes ai-pet-signal{0%,100%{opacity:.5}50%{opacity:1}}
-@media(prefers-reduced-motion:reduce){.ai-pet__body,.ai-pet__eye,.ai-pet__signal{animation:none}}

@@ -1,5 +1,17 @@
 <template>
-  <div v-if="task" class="task-detail">
+  <div class="task-detail">
+    <div v-if="loading" class="detail-loading">
+      <el-skeleton :rows="8" animated />
+    </div>
+    <div v-else-if="loadError" class="detail-error">
+      <el-result icon="error" title="任务加载失败" sub-title="请检查网络或任务是否存在">
+        <template #extra>
+          <el-button type="primary" @click="load">重新加载</el-button>
+          <el-button @click="router.push('/tasks')">返回列表</el-button>
+        </template>
+      </el-result>
+    </div>
+    <template v-else-if="task">
     <el-page-header @back="router.push('/tasks')" style="margin-bottom:14px">
       <template #content>
         <span style="font-weight:650">{{ task.name }}</span>
@@ -8,7 +20,9 @@
     </el-page-header>
 
     <el-descriptions :column="3" border size="small" style="margin-bottom:14px">
-      <el-descriptions-item label="状态">{{ task.status }}</el-descriptions-item>
+      <el-descriptions-item label="状态">
+        <el-tag :type="statusType(task.status)" size="small">{{ taskStatusLabel(task.status) }}</el-tag>
+      </el-descriptions-item>
       <el-descriptions-item label="进度">{{ task.progress_percent || 0 }}%</el-descriptions-item>
       <el-descriptions-item label="断点航点">
         {{ task.checkpoint_waypoint ?? '无（未中断）' }}
@@ -136,9 +150,16 @@
             <el-button link type="primary" @click="router.push(`/detections?task_id=${task.id}`)">查看</el-button>
           </template>
         </el-table-column>
-        <template #empty><div class="muted" style="padding:14px 0">该任务暂无影像</div></template>
+        <template #empty>
+          <div class="muted" style="padding:14px 0">
+            该任务暂无影像
+            <el-button v-if="auth.can('image:write')" link type="primary" style="margin-left:8px"
+                       @click="router.push('/images')">去上传</el-button>
+          </div>
+        </template>
       </el-table>
     </el-card>
+    </template>
   </div>
 </template>
 
@@ -155,16 +176,33 @@ const router = useRouter()
 const auth = useAuthStore()
 const task = ref(null)
 const detecting = ref(false)
+const loading = ref(false)
+const loadError = ref(false)
 
 const LEVEL_COLOR = { 1: '#409eff', 2: '#e6a23c', 3: '#ff7a45', 4: '#f56c6c' }
 const LEVEL_LABEL = { 1: 'Ⅰ级', 2: 'Ⅱ级', 3: 'Ⅲ级', 4: 'Ⅳ级' }
 const VIDEO_STATUS = { queued: '排队中', processing: 'AI 检测中', retrying: '重新排队', completed: '已完成', failed: '检测失败' }
+const TASK_STATUS = { pending: '待执行', running: '执行中', paused: '暂停(断点)', completed: '已完成', aborted: '异常终止', cancelled: '已取消' }
+const TASK_STATUS_TYPE = { pending: 'info', running: 'primary', paused: 'warning', completed: 'success', aborted: 'danger', cancelled: 'info' }
 
 const stat = (key) => (task.value?.stats?.[key] ?? '-')
 const levelStat = (level) => (task.value?.stats?.level_counts?.[String(level)] ?? '-')
 const statusLabel = (status) => VIDEO_STATUS[status] || status || '-'
+const taskStatusLabel = (status) => TASK_STATUS[status] || status || '-'
+const statusType = (status) => TASK_STATUS_TYPE[status] || 'info'
 
-async function load() { task.value = await tasksApi.get(route.params.id) }
+async function load() {
+  loading.value = true
+  loadError.value = false
+  try {
+    task.value = await tasksApi.get(route.params.id)
+  } catch {
+    loadError.value = true
+    task.value = null
+  } finally {
+    loading.value = false
+  }
+}
 
 function gotoRoute() { if (task.value?.route?.id) router.push(`/map?route=${task.value.route.id}`) }
 function gotoVideoJob(row) {

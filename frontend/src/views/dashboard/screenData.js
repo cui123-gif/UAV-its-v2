@@ -28,7 +28,8 @@ export function emptyScreenData() {
       tasks: null, orders: null, routes: null, highRisk: null },
     totals: { roads: null, routes: null, tasks: null, detections: null, orders: null },
     sampled: { roads: 0, routes: 0, tasks: 0, detections: 0, orders: 0 },
-    trend: [], categories: [], statuses: [], risks: [], activity: [], points: [], roads: [], routes: [],
+    trend: [], categories: [], statuses: [], risks: [], roadRanking: [],
+    activity: [], points: [], roads: [], routes: [],
   }
 }
 
@@ -64,6 +65,8 @@ function detectionData(row) {
   const level = number(row.level)
   const label = RISK_LEVELS.find((risk) => Number(risk.key) === level)?.label
   const conf = number(row.conf)
+  const roadId = row.road_id == null ? null : String(row.road_id).trim() || null
+  const roadName = typeof row.road_name === 'string' ? row.road_name.trim() || null : null
   const query = new URLSearchParams()
   if (row.video_job_id != null) {
     query.set('job_id', row.video_job_id)
@@ -77,8 +80,8 @@ function detectionData(row) {
     id: row.id, title, level, conf: conf !== null && conf >= 0 && conf <= 1 ? conf : null,
     category: key, group: row.category || null, time: timestamp(row.image?.shoot_time),
     lat: number(row.image?.gps_lat), lng: number(row.image?.gps_lng),
-    detail: row.road_name || row.task_name || '未关联路段',
-    roadName: row.road_name || null, taskId: row.task_id || null,
+    detail: roadName || row.task_name || '未关联路段',
+    roadId, roadName, taskId: row.task_id || null,
     status: label || '未分级', statusKey: label ? `level-${level}` : 'unrated',
     to: filter ? `/detections?${filter}` : '/detections',
   }
@@ -89,6 +92,18 @@ function categoryCounts(detections) {
   for (const { category: key, title: label, group } of detections) {
     if (!counts.has(key)) counts.set(key, { key, label, group, count: 0 })
     counts.get(key).count++
+  }
+  return [...counts.values()].sort((a, b) => b.count - a.count || a.label.localeCompare(b.label, 'zh-CN'))
+}
+
+function roadCounts(detections) {
+  const counts = new Map()
+  for (const { roadId: key, roadName: label, level } of detections) {
+    if (!key || !label) continue
+    if (!counts.has(key)) counts.set(key, { key, label, count: 0, highCount: 0 })
+    const road = counts.get(key)
+    road.count++
+    if (level === 3 || level === 4) road.highCount++
   }
   return [...counts.values()].sort((a, b) => b.count - a.count || a.label.localeCompare(b.label, 'zh-CN'))
 }
@@ -128,6 +143,15 @@ function riskData(stats) {
   }))
 }
 
+function detectionActivity(row) {
+  return {
+    id: `detection-${row.id}`, kind: 'detection', title: row.title,
+    time: row.time, detail: `影像采集 · ${row.detail}`, status: row.status,
+    statusKey: row.statusKey, level: row.level, category: row.category, roadId: row.roadId,
+    pointId: row.id, to: row.to,
+  }
+}
+
 function activityData(tasks, detections, orders, stats) {
   const completed = stats?.tables?.find((table) => table.title === '最近完成的巡检任务')?.rows ?? []
   const taskById = new Map(completed.map((row) => [row.id, { ...row, status: 'completed' }]))
@@ -139,11 +163,7 @@ function activityData(tasks, detections, orders, stats) {
       detail: row.road_name || row.code || '巡检任务', status: TASK_STATUS[row.status] || '巡检任务',
       statusKey: row.status, to: `/tasks/${row.id}`,
     })),
-    ...detections.map((row) => ({
-      id: `detection-${row.id}`, kind: 'detection', title: row.title,
-      time: row.time, detail: `影像采集 · ${row.detail}`, status: row.status,
-      statusKey: row.statusKey, level: row.level, category: row.category, pointId: row.id, to: row.to,
-    })),
+    ...detections.map(detectionActivity),
     ...orders.map((row) => ({
       id: `order-${row.id}`, kind: 'order', title: row.title,
       time: timestamp(row.created_at), detail: row.code ? `工单创建 · ${row.code}` : '工单创建',
@@ -184,6 +204,7 @@ export async function loadScreenData() {
   if (data.risks.length) data.metrics.highRisk = data.risks.slice(2).reduce((sum, row) => sum + row.count, 0)
   data.trend = trendData(stats, detections, Boolean(payloads.detections))
   data.categories = categoryCounts(detections)
+  data.roadRanking = roadCounts(detections)
   data.statuses = payloads.tasks ? statusCounts(lists.tasks.items) : []
   data.activity = activityData(lists.tasks.items, detections, lists.orders.items, stats)
   data.points = detections.filter(({ lat, lng }) => lat !== null && lng !== null && Math.abs(lat) <= 90 && Math.abs(lng) <= 180)
@@ -197,7 +218,8 @@ function demoLine(id, name, coordinates) {
 }
 
 export function createDemoScreenData(now = new Date()) {
-  const today = localDate(now)
+  const dateAtOffset = (offset) => localDate(new Date(now.getFullYear(), now.getMonth(), now.getDate() + offset))
+  const today = dateAtOffset(0)
   const categories = [
     { key: 'pothole', label: '坑槽', group: 'B', count: 38 },
     { key: 'longitudinal_crack', label: '纵向裂缝', group: 'B', count: 29 },
@@ -212,37 +234,43 @@ export function createDemoScreenData(now = new Date()) {
     demoLine(3, 'G4202 环线示范段', [[103.91, 30.75], [103.95, 30.70], [103.96, 30.62], [104.02, 30.57], [104.12, 30.59], [104.18, 30.66]]),
   ]
   const routes = [
-    demoLine(1, '西侧巡检航线', [[103.86, 30.611], [103.91, 30.625], [103.96, 30.606], [104.02, 30.651], [104.10, 30.687]]),
-    demoLine(2, '南侧巡检航线', [[104.000, 30.552], [104.024, 30.605], [104.024, 30.657], [104.075, 30.732]]),
+    { ...demoLine(1, '西侧巡检航线', [[103.86, 30.611], [103.91, 30.625], [103.96, 30.606], [104.02, 30.651], [104.10, 30.687]]), road_id: 1 },
+    { ...demoLine(2, '南侧巡检航线', [[104.000, 30.552], [104.024, 30.605], [104.024, 30.657], [104.075, 30.732]]), road_id: 2 },
   ]
-  const coordinates = [[103.91, 30.64], [103.96, 30.62], [104.10, 30.70], [104.06, 30.74],
-    [104.17, 30.74], [104.02, 30.57], [104.01, 30.60], [103.95, 30.70]]
-  const points = coordinates.map(([lng, lat], index) => {
-    const kind = categories[index % categories.length]
-    const level = [3, 2, 3, 2, 4, 1, 3, 1][index]
-    const roadName = roads[[0, 0, 0, 1, 0, 2, 1, 2][index]].name
-    return { id: index + 1, lat, lng, title: kind.label, level, conf: [0.94, 0.87, 0.91, 0.83, 0.97, 0.79, 0.93, 0.88][index],
-      category: kind.key, group: kind.group, detail: roadName, roadName, taskId: null, to: null }
+  const sites = [
+    { lng: 103.91, lat: 30.64, road: 0, level: 3, confidence: 0.94, day: 0, clock: '08:37:00' },
+    { lng: 103.96, lat: 30.62, road: 0, level: 2, confidence: 0.87, day: -1, clock: '07:11:00' },
+    { lng: 104.10, lat: 30.70, road: 0, level: 3, confidence: 0.91, day: 0, clock: '08:04:00' },
+    { lng: 104.06, lat: 30.74, road: 1, level: 2, confidence: 0.83, day: -1, clock: '07:22:00' },
+    { lng: 104.17, lat: 30.74, road: 0, level: 4, confidence: 0.97, day: 0, clock: '07:58:00' },
+    { lng: 104.02, lat: 30.57, road: 2, level: 1, confidence: 0.79, day: -2, clock: '09:32:00' },
+    { lng: 104.01, lat: 30.60, road: 1, level: 3, confidence: 0.93, day: -1, clock: '08:30:00' },
+    { lng: 103.95, lat: 30.70, road: 2, level: 1, confidence: 0.88, day: -3, clock: '09:02:00' },
+  ]
+  const points = sites.map(({ lng, lat, road, level, confidence, day, clock }, index) => {
+    const { key, label, group } = categories[index % categories.length]
+    const point = detectionData({ id: index + 1, level, conf: confidence, cls: key,
+      cls_name: label, category: group, road_id: roads[road].id, road_name: roads[road].name,
+      image: { gps_lat: lat, gps_lng: lng, shoot_time: `${dateAtOffset(day)}T${clock}` } })
+    return { ...point, to: null }
   })
   const trend = [9, 12, 8, 16, 13, 19, 23].map((tasks, index) => {
-    const day = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 6 + index)
-    const key = localDate(day)
+    const key = dateAtOffset(index - 6)
     return { key, label: key.slice(5), tasks, findings: [12, 18, 9, 24, 13, 21, 24][index] }
   })
   const activity = [
     { id: 'demo-task-1', kind: 'task', title: 'G318 西段例行巡检', detail: '完成 26 个航点 · 148 张影像', time: `${today}T08:42:00`, status: '已完成', statusKey: 'completed' },
-    { id: 'demo-detection-1', kind: 'detection', title: '路面坑槽', detail: 'G318 山区示范段 · K208+320', time: `${today}T08:37:00`, status: 'Ⅲ级', statusKey: 'level-3', level: 3, category: 'pothole', pointId: 1 },
     { id: 'demo-order-1', kind: 'order', title: '示范路段积水处置', detail: '养护班组已提交验收', time: `${today}T08:26:00`, status: '已闭环', statusKey: 'closed' },
     { id: 'demo-task-2', kind: 'task', title: 'S106 南侧航线复巡', detail: '已完成 15 / 24 个航点', time: `${today}T08:12:00`, status: '执行中', statusKey: 'running' },
-    { id: 'demo-detection-2', kind: 'detection', title: '山区路段落石', detail: 'G318 山区示范段 · K210+160', time: `${today}T07:58:00`, status: 'Ⅳ级', statusKey: 'level-4', level: 4, category: 'rock', pointId: 5 },
     { id: 'demo-order-2', kind: 'order', title: '护墙修复工单', detail: '环线示范段养护班组', time: `${today}T07:42:00`, status: '处理中', statusKey: 'processing' },
-  ].map((item) => ({ ...item, to: null }))
+    ...points.map(detectionActivity),
+  ].sort((a, b) => b.time.localeCompare(a.time)).map((item) => ({ ...item, to: null }))
   const totals = { roads: 28, routes: 16, tasks: 106, detections: 121, orders: 42 }
   const risks = RISK_LEVELS.map(({ key, label, color }, index) => ({ key, label, color, count: [33, 41, 22, 8][index] }))
   const statuses = Object.entries(TASK_STATUS).map(([key, label], index) => ({ label, key, count: [14, 12, 6, 68, 4, 2][index] }))
   return {
     ...emptyScreenData(), mode: 'demo', generatedAt: `${today}T08:45:00`, totals, sampled: { ...totals },
     metrics: { ...totals, images: 2486, closedOrders: 31, highRisk: 30 },
-    trend, categories, statuses, risks, activity, points, roads, routes,
+    trend, categories, statuses, risks, activity, points, roads, routes, roadRanking: roadCounts(points),
   }
 }

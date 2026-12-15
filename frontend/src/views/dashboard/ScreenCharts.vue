@@ -151,7 +151,7 @@
   </div>
 
   <div v-else-if="variant === 'statuses' && total" class="screen-statuses">
-    <div class="status-summary">
+    <div v-if="showCompletionRate" class="status-summary">
       <div><strong>{{ completionRate }}</strong><span>%</span></div>
       <span>任务完成率</span>
     </div>
@@ -189,6 +189,7 @@ const props = defineProps({
   selected: { type: String, default: null },
   findingLabel: { type: String, default: '检出病害' },
   emptyText: { type: String, default: '暂无统计数据' },
+  showCompletionRate: { type: Boolean, default: true },
 })
 const emit = defineEmits(['select'])
 const hoveredKey = ref(null)

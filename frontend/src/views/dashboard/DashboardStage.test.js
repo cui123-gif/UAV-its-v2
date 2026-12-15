@@ -7,8 +7,8 @@ afterEach(() => vi.unstubAllGlobals())
 
 function mockViewportSize(element, size) {
   Object.defineProperties(element, {
-    clientWidth: { get: () => size.width },
-    clientHeight: { get: () => size.height },
+    clientWidth: { get: () => size.width, configurable: true },
+    clientHeight: { get: () => size.height, configurable: true },
   })
 }
 
@@ -23,7 +23,10 @@ describe('DashboardStage', () => {
       disconnect = disconnect
     })
 
-    const wrapper = mount(DashboardStage, { slots: { default: '<button>巡检详情</button>' } })
+    const wrapper = mount(DashboardStage, {
+      props: { designWidth: 1920, designHeight: 1080 },
+      slots: { default: '<button>巡检详情</button>' },
+    })
     const slot = wrapper.get('button').element
     const canvas = wrapper.get('.dashboard-stage__canvas').element
     const size = { width: 1536, height: 900 }
@@ -51,10 +54,35 @@ describe('DashboardStage', () => {
     wrapper.unmount()
   })
 
+  it('scales the 21:9 4K canvas by default and preserves the aspect ratio', async () => {
+    let onResize
+    const observe = vi.fn()
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(callback) { onResize = callback }
+      observe = observe
+      disconnect = vi.fn()
+    })
+
+    const wrapper = mount(DashboardStage, { slots: { default: '<span>大屏</span>' } })
+    const canvas = wrapper.get('.dashboard-stage__canvas').element
+    mockViewportSize(wrapper.element, { width: 2560, height: 1080 })
+
+    await wrapper.setProps({ expanded: true })
+    expect(canvas.style.width).toBe('5120px')
+    expect(canvas.style.height).toBe('2160px')
+    expect(canvas.style.getPropertyValue('--stage-scale')).toBe('0.5')
+
+    mockViewportSize(wrapper.element, { width: 5120, height: 2160 })
+    onResize()
+    await nextTick()
+    expect(canvas.style.getPropertyValue('--stage-scale')).toBe('1')
+    wrapper.unmount()
+  })
+
   it('updates with a window resize when ResizeObserver is unavailable', async () => {
     vi.stubGlobal('ResizeObserver', undefined)
     const removeListener = vi.spyOn(window, 'removeEventListener')
-    const wrapper = mount(DashboardStage)
+    const wrapper = mount(DashboardStage, { props: { designWidth: 1920, designHeight: 1080 } })
     const canvas = wrapper.get('.dashboard-stage__canvas').element
     const size = { width: 1920, height: 0 }
     mockViewportSize(wrapper.element, size)

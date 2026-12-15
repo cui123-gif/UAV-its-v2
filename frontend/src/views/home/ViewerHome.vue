@@ -2,6 +2,7 @@
   <main ref="screen" class="viewer-screen" :class="{ 'viewer-screen--expanded': expanded }">
     <DashboardStage :expanded="expanded">
       <div class="viewer-content" :class="{ 'viewer-content--still': !motion }">
+        <ScreenBackdrop :motion="motion" />
         <header class="viewer-banner">
           <div class="viewer-clock">
             <div><span class="viewer-banner__signal" :class="connectionTone" aria-hidden="true"><i :class="connectionTone" /></span><span>{{ connectionText }}</span></div>
@@ -12,6 +13,9 @@
             <h1>无人机巡检态势大屏</h1>
           </div>
           <div class="viewer-controls">
+            <button class="viewer-button" type="button" title="打开 ECharts 汇报大屏（数据快照）" @click="openReportScreen">
+              <el-icon><DataAnalysis /></el-icon>汇报大屏
+            </button>
             <button class="viewer-button" type="button" :aria-pressed="demoMode" @click="toggleDemo">
               <el-icon><Switch /></el-icon>{{ demoMode ? '返回业务数据' : '演示数据' }}
             </button>
@@ -38,23 +42,24 @@
           <button v-if="!demoMode" type="button" @click="refresh">重新加载</button>
         </div>
 
+        <section class="viewer-metrics" aria-label="累计巡检指标">
+          <button v-for="metric in orbitItems" :key="metric.key" class="viewer-metric" type="button"
+            :aria-pressed="stageView === 'orbit' && orbitKey === metric.key" :style="{ '--metric-accent': metric.color }"
+            @click="focusOrbit(metric.key)">
+            <div class="viewer-metric__top">
+              <span class="viewer-metric__icon"><el-icon><component :is="metric.icon" /></el-icon></span>
+              <span>{{ metric.label }}</span>
+            </div>
+            <div class="viewer-metric__reading">
+              <strong v-if="metric.value === null" class="viewer-metric__unavailable">数据暂不可用</strong>
+              <template v-else><AnimatedMetric :value="metric.value" :motion="motion" /><span>{{ metric.unit }}</span></template>
+            </div>
+            <div class="viewer-metric__hint">{{ metric.hint }}</div>
+          </button>
+        </section>
+
         <div class="viewer-board">
           <div class="viewer-board__center">
-            <section class="viewer-metrics" aria-label="累计巡检指标">
-              <button v-for="metric in orbitItems" :key="metric.key" class="viewer-metric" type="button"
-                :aria-pressed="stageView === 'orbit' && orbitKey === metric.key" :style="{ '--metric-accent': metric.color }"
-                @click="focusOrbit(metric.key)">
-                <div class="viewer-metric__top">
-                  <span class="viewer-metric__icon"><el-icon><component :is="metric.icon" /></el-icon></span>
-                  <span>{{ metric.label }}</span>
-                </div>
-                <div class="viewer-metric__reading">
-                  <AnimatedMetric :value="metric.value" :motion="motion" /><span>{{ metric.unit }}</span>
-                </div>
-                <div class="viewer-metric__hint">{{ metric.hint }}</div>
-              </button>
-            </section>
-
             <section class="viewer-panel viewer-map-panel" aria-labelledby="viewer-map-title">
               <header class="viewer-panel__header viewer-stage__header">
                 <div>
@@ -72,12 +77,27 @@
                   </button>
                 </div>
               </header>
+              <div v-if="stageView === 'map'" class="viewer-map-filters" aria-label="空间地图筛选">
+                <label class="viewer-filter-select">
+                  <span>检测等级</span>
+                  <select v-model="levelKey" @change="applyMapFilters">
+                    <option :value="null">全部等级</option>
+                    <option value="high">Ⅲ、Ⅳ级</option>
+                    <option v-for="level in locationLevels" :key="level.key" :value="level.key">{{ level.label }}</option>
+                  </select>
+                </label>
+                <div v-if="activeFilters.length" class="viewer-filter-chips">
+                  <button v-for="filter in activeFilters" :key="filter.key" class="viewer-filter-chip" type="button"
+                    :aria-label="'取消筛选 ' + filter.label" @click="clearMapFilter(filter.key)">{{ filter.label }} <span aria-hidden="true">×</span></button>
+                </div>
+                <button v-if="hasMapFilter" class="viewer-link viewer-filter-reset" type="button" @click="clearMapFilters">清空筛选</button>
+              </div>
               <div v-show="stageView === 'orbit'" class="viewer-stage__orbit">
                 <InspectionOrbit :items="orbitItems" :selected="orbitKey" :demo="demoMode"
                   :motion="motion && stageView === 'orbit'" @select="focusOrbit" />
               </div>
               <div v-show="stageView === 'map'" class="viewer-map-panel__body">
-                <ScreenMap ref="map" :points="visiblePoints" :roads="data.roads" :routes="data.routes" :selected-id="selectedPointId"
+                <ScreenMap ref="map" :points="visiblePoints" :roads="visibleRoads" :routes="visibleRoutes" :selected-id="selectedPointId"
                   :loading="loading && !liveData.generatedAt && !demoMode"
                   :error="['detections', 'roads', 'routes'].every((key) => data.unavailable.includes(key))" @select="selectPoint" />
               </div>
@@ -91,29 +111,95 @@
                 </RouterLink>
               </div>
               <div v-else class="viewer-stage__summary">
+                <RouterLink v-if="roadKey && !demoMode" class="viewer-link" :to="{ path: '/detections', query: { road_id: roadKey } }">
+                  查看该路段检测记录 <el-icon><ArrowRight /></el-icon>
+                </RouterLink>
                 <RouterLink class="viewer-link viewer-stage__action" to="/map">查看完整地图 <el-icon><ArrowRight /></el-icon></RouterLink>
               </div>
             </section>
-          </div>
 
+            <section class="viewer-panel viewer-trend-panel" aria-labelledby="viewer-trend-title">
+              <header class="viewer-panel__header">
+                <div>
+                  <h2 id="viewer-trend-title"><el-icon><DataAnalysis /></el-icon>巡检趋势</h2>
+                  <span class="viewer-panel__caption">任务按创建日 · 病害按影像采集日 · 选择日期筛选地图</span>
+                </div>
+                <div class="viewer-segmented" role="group" aria-label="趋势时间范围">
+                  <button v-for="range in [3, 7]" :key="range" type="button" :aria-pressed="trendDays === range" @click="setTrendDays(range)">近{{ range }}天</button>
+                </div>
+              </header>
+              <div class="viewer-panel__body">
+                <ScreenCharts variant="trend" :data="visibleTrend" :selected="trendKey"
+                  :empty-text="chartEmpty('stats', '暂无趋势数据')" :finding-label="isSampled('detections') ? '病害（样本）' : '病害'"
+                  @select="selectTrendDay" />
+              </div>
+            </section>
+          </div>
           <div class="viewer-board__left">
             <section class="viewer-panel viewer-category-panel" aria-labelledby="viewer-category-title">
               <header class="viewer-panel__header">
                 <div>
-                  <h2 id="viewer-category-title"><el-icon><Aim /></el-icon>病害类别</h2>
-                  <span class="viewer-panel__caption">{{ coverage('detections', '点击类别筛选地图') }}</span>
+                  <h2 id="viewer-category-title"><el-icon><Aim /></el-icon>病害分析</h2>
+                  <span class="viewer-panel__caption">{{ analysisCaption }}</span>
                 </div>
-                <button v-if="categoryKey" type="button" class="viewer-link" @click="selectCategory(null)">清除筛选</button>
+                <div class="viewer-segmented" role="group" aria-label="病害分析图表">
+                  <button type="button" :aria-pressed="analysisView === 'categories'" @click="analysisView = 'categories'">构成</button>
+                  <button type="button" :aria-pressed="analysisView === 'roads'" @click="analysisView = 'roads'">路段排行</button>
+                </div>
               </header>
               <div class="viewer-panel__body viewer-category-panel__body">
-                <ScreenCharts variant="categories" :data="data.categories" :selected="categoryKey"
+                <DiseaseRose v-if="analysisView === 'categories'" :data="data.categories" :selected="categoryKey"
                   :empty-text="chartEmpty('detections', '暂无病害记录')" @select="selectCategory" />
+                <ul v-else-if="rankedRoads.length" class="viewer-road-ranking" aria-label="路段病害记录数">
+                  <li v-for="road in rankedRoads" :key="road.key">
+                    <button type="button" :aria-pressed="roadKey === road.key" class="viewer-road-row" @click="selectRoad(road.key)">
+                      <span class="viewer-road-row__name" :title="road.label">{{ road.label }}</span>
+                      <span class="viewer-road-row__count">{{ formatNumber(road.count) }} 条</span>
+                      <span class="viewer-road-row__track" aria-hidden="true"><i :style="{ width: road.count / rankedRoads[0].count * 100 + '%' }" /></span>
+                      <span class="viewer-road-row__high">Ⅲ–Ⅳ级 {{ formatNumber(road.highCount) }}</span>
+                    </button>
+                  </li>
+                </ul>
+                <div v-else class="viewer-empty">{{ chartEmpty('detections', '暂无关联路段的病害记录') }}</div>
+              </div>
+            </section>
+
+            <section class="viewer-panel viewer-risk-panel" aria-labelledby="viewer-risk-title">
+              <header class="viewer-panel__header">
+                <div>
+                  <h2 id="viewer-risk-title"><el-icon><Warning /></el-icon>危害等级</h2>
+                  <span class="viewer-panel__caption">按最终评估结果统计</span>
+                  <span v-if="data.metrics.highRisk != null && data.risks.length" class="viewer-risk__summary">高危 {{ formatNumber(data.metrics.highRisk) }} 处</span>
+                </div>
+                <RouterLink class="viewer-link" to="/assessments">详情 <el-icon><ArrowRight /></el-icon></RouterLink>
+              </header>
+              <div v-if="data.risks.length" class="viewer-risk-list">
+                <div v-for="risk in data.risks" :key="risk.key" class="viewer-risk-row" :style="{ '--risk-color': risk.color }">
+                  <span>{{ risk.label }}</span>
+                  <div class="viewer-risk-row__track" aria-hidden="true"><i :style="{ width: risk.count / riskMax * 100 + '%' }" /></div>
+                  <strong>{{ formatNumber(risk.count) }}</strong>
+                </div>
+              </div>
+              <div v-else class="viewer-empty">{{ chartEmpty('stats', '暂无评估数据') }}</div>
+            </section>
+          </div>
+          <div class="viewer-board__right">
+            <section class="viewer-panel viewer-efficiency-panel" aria-labelledby="viewer-efficiency-title">
+              <header class="viewer-panel__header">
+                <div>
+                  <h2 id="viewer-efficiency-title"><el-icon><DataAnalysis /></el-icon>巡检效能</h2>
+                  <span class="viewer-panel__caption">{{ isSampled('tasks') ? '任务完成率按已加载任务统计' : '任务完成与工单闭环' }}</span>
+                </div>
+              </header>
+              <div class="viewer-panel__body">
+                <InspectionEfficiency :tasks="taskCountForRate" :completed="completedTasks"
+                  :orders="data.metrics.orders" :closed="data.metrics.closedOrders" :motion="motion" />
               </div>
             </section>
 
             <section class="viewer-panel viewer-activity-panel" aria-labelledby="viewer-activity-title">
               <header class="viewer-panel__header">
-                <div><h2 id="viewer-activity-title"><el-icon><Clock /></el-icon>近期动态</h2></div>
+                <div><h2 id="viewer-activity-title"><el-icon><Clock /></el-icon>巡检动态</h2></div>
                 <RouterLink class="viewer-link" to="/report">巡检报告 <el-icon><ArrowRight /></el-icon></RouterLink>
               </header>
               <div class="viewer-activity-panel__body">
@@ -128,18 +214,19 @@
                       <span class="viewer-event__dot" :data-kind="item.kind" />
                       <span class="viewer-event__summary">
                         <strong :title="item.title">{{ item.title }}</strong>
-                        <small :title="item.detail">{{ item.detail || item.status }}</small>
+                        <small v-if="item.detail" :title="item.detail">{{ item.detail }}</small>
                       </span>
-                      <time :datetime="item.time">{{ formatEventTime(item.time) }}</time>
+                      <span class="viewer-event__meta">
+                        <span v-if="item.status" class="viewer-event__state" :data-state="item.statusKey">{{ item.status }}</span>
+                        <time :datetime="item.time">{{ formatEventTime(item.time) }}</time>
+                      </span>
                     </component>
                   </li>
                 </ul>
                 <div v-else class="viewer-empty">{{ loading && !demoMode ? '正在读取巡检动态' : '暂无符合条件的动态' }}</div>
               </div>
             </section>
-          </div>
 
-          <div class="viewer-board__right">
             <section class="viewer-panel viewer-task-panel" aria-labelledby="viewer-task-title">
               <header class="viewer-panel__header">
                 <div>
@@ -149,40 +236,7 @@
                 <RouterLink class="viewer-link" to="/tasks">任务列表 <el-icon><ArrowRight /></el-icon></RouterLink>
               </header>
               <div class="viewer-panel__body">
-                <ScreenCharts variant="statuses" :data="data.statuses" :empty-text="chartEmpty('tasks', '暂无巡检任务')" />
-              </div>
-            </section>
-            <section class="viewer-panel viewer-risk-panel" aria-labelledby="viewer-risk-title">
-              <header class="viewer-panel__header">
-                <div>
-                  <h2 id="viewer-risk-title"><el-icon><Warning /></el-icon>危害等级</h2>
-                  <span class="viewer-panel__caption">按最终评估结果统计</span>
-                </div>
-                <RouterLink class="viewer-link" to="/assessments">详情 <el-icon><ArrowRight /></el-icon></RouterLink>
-              </header>
-              <div v-if="data.risks.length" class="viewer-risk-list">
-                <div v-for="risk in data.risks" :key="risk.key" class="viewer-risk-row" :style="{ '--risk-color': risk.color }">
-                  <span>{{ risk.label }}</span>
-                  <div class="viewer-risk-row__track" aria-hidden="true"><i :style="{ width: risk.count / riskMax * 100 + '%' }" /></div>
-                  <strong>{{ formatNumber(risk.count) }}</strong>
-                </div>
-              </div>
-              <div v-else class="viewer-empty">{{ chartEmpty('stats', '暂无评估数据') }}</div>
-            </section>
-            <section class="viewer-panel viewer-trend-panel" aria-labelledby="viewer-trend-title">
-              <header class="viewer-panel__header">
-                <div>
-                  <h2 id="viewer-trend-title"><el-icon><DataAnalysis /></el-icon>巡检趋势</h2>
-                  <span class="viewer-panel__caption">任务按创建日统计 · 病害按影像采集日统计</span>
-                </div>
-                <div class="viewer-segmented" role="group" aria-label="趋势时间范围">
-                  <button v-for="range in [3, 7]" :key="range" type="button" :aria-pressed="trendDays === range" @click="setTrendDays(range)">近{{ range }}天</button>
-                </div>
-              </header>
-              <div class="viewer-panel__body">
-                <ScreenCharts variant="trend" :data="visibleTrend" :selected="trendKey"
-                  :empty-text="chartEmpty('stats', '暂无趋势数据')" :finding-label="isSampled('detections') ? '病害（样本）' : '病害'"
-                  @select="trendKey = $event" />
+                <ScreenCharts variant="statuses" :data="data.statuses" :show-completion-rate="true" :empty-text="chartEmpty('tasks', '暂无巡检任务')" />
               </div>
             </section>
           </div>
@@ -190,7 +244,7 @@
         <footer class="viewer-footer">
           <span><i />{{ demoMode ? '数据来源 · 演示样本' : '数据来源 · 巡检业务系统' }}</span>
           <span v-if="!demoMode">
-            {{ liveData.generatedAt ? `数据时间 · ${formatSnapshotTime(liveData.generatedAt)}` : '等待汇总数据' }} · {{ autoRefresh ? '每 60 秒自动刷新' : '自动刷新已暂停' }}
+            {{ liveData.generatedAt ? `数据时间 · ${formatSnapshotTime(liveData.generatedAt)}` : '等待汇总数据' }} · {{ autoRefresh ? '每 30 秒自动刷新' : '自动刷新已暂停' }}
           </span>
         </footer>
       </div>
@@ -199,7 +253,7 @@
 </template>
 
 <script setup>
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import {
   Aim, ArrowRight, Clock, Close, Compass, DataAnalysis, FullScreen,
   MapLocation, Operation, Picture, Refresh, Switch, Tickets, VideoPause, VideoPlay, Warning,
@@ -207,9 +261,13 @@ import {
 import { RouterLink } from 'vue-router'
 import { useLiveClock } from '@/components/cockpit/useLiveClock'
 import ScreenCharts from '@/views/dashboard/ScreenCharts.vue'
-import ScreenMap from '@/views/dashboard/ScreenMap.vue'
+import ScreenMap3D from '@/views/dashboard/ScreenMap3D.vue'
+import ScreenBackdrop from '@/views/dashboard/ScreenBackdrop.vue'
+import HudDecor from '@/views/dashboard/HudDecor.vue'
 import AnimatedMetric from '@/views/dashboard/AnimatedMetric.vue'
 import DashboardStage from '@/views/dashboard/DashboardStage.vue'
+import DiseaseRose from '@/views/dashboard/DiseaseRose.vue'
+import InspectionEfficiency from '@/views/dashboard/InspectionEfficiency.vue'
 import InspectionOrbit from '@/views/dashboard/InspectionOrbit.vue'
 import { createDemoScreenData, emptyScreenData, loadScreenData } from '@/views/dashboard/screenData'
 
@@ -219,13 +277,18 @@ const metrics = [
   { key: 'images', label: '采集影像', unit: '张', hint: '累计入库影像', icon: Picture, color: '#a19aff', to: '/images', linkLabel: '查看影像' },
   { key: 'detections', label: '检出病害', unit: '处', hint: '累计检测记录', icon: Aim, color: '#ffbd73' },
   { key: 'closedOrders', label: '闭环工单', unit: '单', hint: '已完成处置', icon: Tickets, color: '#70e7b5', to: '/orders', linkLabel: '查看工单' },
+  { key: 'highRisk', label: '高危病害', unit: '处', hint: 'Ⅲ+Ⅳ级汇总', icon: Warning, color: '#ff4d5e' },
 ]
 const activityTypes = [
   { key: 'all', label: '全部' }, { key: 'detection', label: '病害' },
   { key: 'task', label: '任务' }, { key: 'order', label: '工单' },
 ]
+const locationLevels = [
+  { key: '1', label: 'Ⅰ级' }, { key: '2', label: 'Ⅱ级' },
+  { key: '3', label: 'Ⅲ级' }, { key: '4', label: 'Ⅳ级' },
+]
 const sourceNames = { stats: '汇总统计', tasks: '任务', detections: '检测', orders: '工单', roads: '路段', routes: '航线' }
-const autoRefreshInterval = 60000
+const autoRefreshInterval = 30000
 const formatter = new Intl.NumberFormat('zh-CN')
 const clockFormatter = new Intl.DateTimeFormat('zh-CN', {
   month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit',
@@ -247,16 +310,21 @@ const autoRefresh = ref(true)
 const motion = ref(true)
 const stageView = ref('orbit')
 const orbitKey = ref('roads')
+const analysisView = ref('categories')
 const categoryKey = ref(null)
+const roadKey = ref(null)
+const levelKey = ref(null)
 const selectedPointId = ref(null)
 const activityKind = ref('all')
 const trendDays = ref(7)
 const trendKey = ref(null)
+const mapFilters = { category: categoryKey, road: roadKey, level: levelKey, day: trendKey }
 const now = useLiveClock()
 let poller
 let pending = false
 let disposed = false
 let requestedAt = 0
+let previousActivityKind = null
 
 const clockText = computed(() => clockFormatter.format(now.value))
 const orbitItems = computed(() => metrics.map((metric) => ({ ...metric, value: data.value.metrics[metric.key] })))
@@ -274,23 +342,49 @@ const connectionText = computed(() => {
   return '业务数据'
 })
 const visibleTrend = computed(() => data.value.trend.slice(-trendDays.value))
+const rankedRoads = computed(() => data.value.roadRanking.slice(0, 6))
+const analysisCaption = computed(() => coverage('detections', analysisView.value === 'roads' ? '按关联路段的病害记录排序' : '选择类别筛选空间地图'))
+const completedTasks = computed(() => data.value.statuses.find((item) => item.key === 'completed')?.count ?? null)
+const taskCountForRate = computed(() => data.value.statuses.length ? data.value.sampled.tasks : null)
+const hasMapFilter = computed(() => Object.values(mapFilters).some((filter) => filter.value !== null))
+watch(hasMapFilter, (active) => {
+  if (active) {
+    previousActivityKind = activityKind.value
+    activityKind.value = 'detection'
+  } else {
+    if (activityKind.value === 'detection' && previousActivityKind) activityKind.value = previousActivityKind
+    previousActivityKind = null
+  }
+})
+const activeFilters = computed(() => [
+  { key: 'category', label: data.value.categories.find((item) => item.key === categoryKey.value)?.label },
+  { key: 'road', label: data.value.roadRanking.find((item) => item.key === roadKey.value)?.label },
+  { key: 'level', label: levelKey.value === 'high' ? 'Ⅲ、Ⅳ级' : locationLevels.find((item) => item.key === levelKey.value)?.label },
+  { key: 'day', label: trendKey.value?.slice(5) },
+].filter((filter) => filter.label))
 const pointsById = computed(() => new Map(data.value.points.map((point) => [point.id, point])))
 const visibleActivity = computed(() => data.value.activity
   .filter((item) => activityKind.value === 'all' || item.kind === activityKind.value)
+  .filter((item) => item.kind !== 'detection' || matchesMapFilters(item))
   .slice(0, 7)
   .map((item) => ({ ...item, point: pointsById.value.get(item.pointId), link: demoMode.value ? undefined : item.to || undefined })))
-const visiblePoints = computed(() => data.value.points.filter((point) => !categoryKey.value || point.category === categoryKey.value))
+const visiblePoints = computed(() => data.value.points.filter(matchesMapFilters))
+const visibleRoads = computed(() => roadKey.value ? data.value.roads.filter((road) => String(road.id) === roadKey.value) : data.value.roads)
+const visibleRoutes = computed(() => roadKey.value ? data.value.routes.filter((route) => String(route.road_id) === roadKey.value) : data.value.routes)
 const selectedPoint = computed(() => visiblePoints.value.find((point) => point.id === selectedPointId.value))
 const riskMax = computed(() => Math.max(1, ...data.value.risks.map((item) => item.count)))
 const mapCaption = computed(() => {
-  const category = data.value.categories.find((item) => item.key === categoryKey.value)?.label
   if (data.value.unavailable.includes('detections')) return '检测数据暂不可用'
   if (loading.value && !liveData.value.generatedAt && !demoMode.value) return '正在加载空间数据'
   return [
-    category, `${formatNumber(visiblePoints.value.length)} 个定位点`,
+    `${formatNumber(visiblePoints.value.length)} 个定位点`,
     ['detections', 'roads', 'routes'].some(isSampled) ? '部分记录' : '',
   ].filter(Boolean).join(' · ')
 })
+
+function openReportScreen() {
+  window.open('/viewer-screen.html', '_blank', 'noopener,noreferrer')
+}
 
 function formatNumber(value) {
   return Number.isFinite(value) ? formatter.format(value) : '—'
@@ -330,8 +424,43 @@ function selectPoint(point) {
 
 function selectCategory(key) {
   categoryKey.value = key
-  if (key) stageView.value = 'map'
+  applyMapFilters()
+}
+
+function selectRoad(key) {
+  roadKey.value = roadKey.value === key ? null : key
+  map.value?.resetView()
+  applyMapFilters()
+}
+
+function selectTrendDay(key) {
+  trendKey.value = key
+  applyMapFilters()
+}
+
+function matchesMapFilters(item) {
+  const level = Number(item.level)
+  const matchesLevel = levelKey.value === 'high' ? level === 3 || level === 4 : !levelKey.value || String(level) === levelKey.value
+  return matchesLevel
+    && (!categoryKey.value || item.category === categoryKey.value)
+    && (!roadKey.value || item.roadId === roadKey.value)
+    && (!trendKey.value || item.time?.slice(0, 10) === trendKey.value)
+}
+
+function applyMapFilters() {
+  if (hasMapFilter.value) revealMap()
   if (!selectedPoint.value) selectPoint(null)
+}
+
+function clearMapFilter(key) {
+  mapFilters[key].value = null
+  if (key === 'road') map.value?.resetView()
+  applyMapFilters()
+}
+
+function clearMapFilters() {
+  if (roadKey.value) map.value?.resetView()
+  Object.values(mapFilters).forEach((filter) => { filter.value = null })
 }
 
 function focusOrbit(key) {
@@ -339,25 +468,27 @@ function focusOrbit(key) {
   stageView.value = 'orbit'
 }
 
-async function focusActivity(point) {
+async function revealMap() {
   stageView.value = 'map'
-  if (categoryKey.value && categoryKey.value !== point.category) selectCategory(null)
-  selectPoint(point)
   await nextTick()
-  map.value?.focusPoint(point.id)
   if (!expanded.value) screen.value?.querySelector('.viewer-map-panel')?.scrollIntoView?.({ block: 'nearest' })
+}
+
+async function focusActivity(point) {
+  selectPoint(point)
+  await revealMap()
+  map.value?.focusPoint(point.id)
 }
 
 function setTrendDays(days) {
   trendDays.value = days
-  trendKey.value = null
+  if (!visibleTrend.value.some((item) => item.key === trendKey.value)) trendKey.value = null
 }
 
 function toggleDemo() {
   demoData.value = demoMode.value ? null : createDemoScreenData()
-  selectCategory(null)
+  clearMapFilters()
   selectPoint(null)
-  trendKey.value = null
   activityKind.value = 'all'
   scheduleRefresh()
 }
@@ -372,9 +503,12 @@ async function refresh() {
     if (disposed) return
     liveData.value = snapshot
     if (!demoMode.value) {
-      if (!snapshot.categories.some((item) => item.key === categoryKey.value)) selectCategory(null)
-      if (!selectedPoint.value) selectPoint(null)
+      if (!snapshot.unavailable.includes('detections')) {
+        if (!snapshot.categories.some((item) => item.key === categoryKey.value)) categoryKey.value = null
+        if (!snapshot.roadRanking.some((item) => item.key === roadKey.value)) roadKey.value = null
+      }
       if (!visibleTrend.value.some((item) => item.key === trendKey.value)) trendKey.value = null
+      if (!selectedPoint.value) selectPoint(null)
     }
   } catch {
     if (!disposed) liveData.value = { ...emptyScreenData(), unavailable: Object.keys(sourceNames) }
@@ -435,4 +569,5 @@ onBeforeUnmount(() => {
 })
 </script>
 
+<style src="../dashboard/screenTokens.css"></style>
 <style scoped src="../dashboard/viewerScreen.css"></style>

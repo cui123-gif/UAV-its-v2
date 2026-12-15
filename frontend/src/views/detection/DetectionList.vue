@@ -153,7 +153,7 @@
         <el-table-column label="操作" width="150" fixed="right">
           <template #default="{ row }">
             <el-button link @click="showDetail(row)">查看</el-button>
-            <el-button v-if="auth.can('detect:trigger')" link type="primary" @click="onAssess(row)">生成评估</el-button>
+            <el-button v-if="auth.can('assessment:write')" link type="primary" @click="onAssess(row)">生成评估</el-button>
           </template>
         </el-table-column>
         <template #empty>

@@ -361,7 +361,7 @@ watchPostEffect(drawGeometry)
 watch(hasData, resetView)
 watch(() => props.selectedId, focusPoint, { flush: 'post' })
 
-defineExpose({ focusPoint })
+defineExpose({ focusPoint, resetView })
 </script>
 
 <style scoped>

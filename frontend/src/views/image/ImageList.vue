@@ -304,6 +304,8 @@ async function load() {
   loading.value = true
   try {
     allRows.value = await imagesApi.list()
+  } catch {
+    allRows.value = []
   } finally { loading.value = false }
 }
 

@@ -218,7 +218,7 @@ onBeforeUnmount(() => {
 .inspection-orbit {
   position: relative;
   isolation: isolate;
-  container-type: inline-size;
+  container-type: size;
   min-height: clamp(330px, 55cqw, 410px);
   min-width: 0;
   overflow: hidden;
@@ -282,7 +282,7 @@ onBeforeUnmount(() => {
 .orbit-core {
   top: 45%;
   left: 50%;
-  width: clamp(150px, 40cqw, 350px);
+  width: min(clamp(150px, 40cqw, 350px), 83cqh);
   aspect-ratio: 1;
   transform: translate(-50%, -50%);
   z-index: 3;

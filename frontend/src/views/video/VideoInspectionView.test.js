@@ -290,7 +290,7 @@ describe('video inspection cross-page linkage', () => {
   })
 
   it('generates an assessment and a work order from the frame then reloads the job', async () => {
-    auth.can.mockImplementation((permission) => ['video:write', 'detect:trigger', 'order:manage'].includes(permission))
+    auth.can.mockImplementation((permission) => ['video:write', 'assessment:write', 'order:manage'].includes(permission))
     const wrapper = await mountWithDetail(richDetail())
     api.get.mockClear()
     await wrapper.get('[data-testid="frame-assess"]').trigger('click')

@@ -55,6 +55,14 @@ export const MENU = [
     roles: ['admin', 'operator', 'reviewer', 'decision', 'viewer'],
   },
   {
+    key: 'sandbox', title: '沙盘查看', icon: MapLocation, path: '/sandbox',
+    roles: ['viewer'],
+  },
+  {
+    key: 'sandbox-laoshan', title: '崂山校区沙盘', icon: MapLocation, path: '/sandbox-laoshan',
+    roles: ['viewer'],
+  },
+  {
     key: 'report', title: '报告中心', icon: Document, path: '/report',
     roles: ['admin', 'operator', 'reviewer', 'decision', 'viewer'],
   },

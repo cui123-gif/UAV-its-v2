@@ -45,7 +45,7 @@
         <section v-if="detail" class="result-dest">
           <div class="section-title"><span>结果去向</span><b data-testid="dest-scope">{{ detail.filename }}</b></div>
           <ul>
-            <li><button type="button" data-testid="dest-review" @click="router.push('/review')">复核进度</button><span data-testid="dest-review-value">{{ reviewProgressText }}</span></li>
+            <li><button v-if="auth.can('review:write')" type="button" data-testid="dest-review" @click="router.push('/review')">复核进度</button><span data-testid="dest-review-value">{{ reviewProgressText }}</span></li>
             <li><button type="button" data-testid="dest-orders" @click="router.push(orderDestination)">已生成工单</button><span data-testid="dest-orders-value">{{ orderCountText }}</span></li>
             <li><button type="button" data-testid="dest-detections" @click="router.push(`/detections?job_id=${detail.id}`)">检出病害</button><span data-testid="dest-detections-value">{{ detectionCountText }}</span></li>
           </ul>
@@ -58,7 +58,7 @@
         <div v-else-if="detail.status !== 'completed' && !detail.results?.length" class="video-empty">任务处理中，已完成的阳性结果会实时显示</div>
         <div v-else class="frame-grid">
           <DetectionFrameCard v-for="item in detail.results" :key="item.image.id" :result="item"
-                              :job-id="detail.id" :can-assess="auth.can('detect:trigger')" :can-order="auth.can('order:manage')"
+                              :job-id="detail.id"                               :can-assess="auth.can('assessment:write')" :can-order="auth.can('order:manage')"
                               @seek="seekTo" @assess="generateAssessment" @create-order="createOrder" />
         </div>
       </main>

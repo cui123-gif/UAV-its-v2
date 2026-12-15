@@ -243,12 +243,14 @@ function canAct(action) {
   return false
 }
 
-const now = new Date()
-const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
+const todayStr = computed(() => {
+  const now = new Date()
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
+})
 
 function isOverdue(row) {
   if (!row.deadline || ['done', 'closed'].includes(row.status)) return false
-  return String(row.deadline).slice(0, 10) < todayStr
+  return String(row.deadline).slice(0, 10) < todayStr.value
 }
 
 const stats = computed(() => ({

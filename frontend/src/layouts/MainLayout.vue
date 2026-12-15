@@ -226,7 +226,7 @@ onMounted(() => {
 .logo small { display: block; font-size: 10px; color: #7f96ae; font-weight: 400; }
 .dropdown-link { display: flex; align-items: center; gap: 6px; cursor: pointer; outline: none; }
 .menu { border-right: none; }
-.layout--viewer-screen :deep(.ai-pet) { display: none; }
+.layout--viewer-screen .content { padding: 0; overflow: hidden; }
 .layout--viewer-screen .header { height: 48px; padding-inline: 16px; }
 .layout--viewer-screen .header-context { display: none; }
 .layout--viewer-screen .shell-icon { display: flex; gap: 6px; width: auto; height: 29px; padding-inline: 7px; }

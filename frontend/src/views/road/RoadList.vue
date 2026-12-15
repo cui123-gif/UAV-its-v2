@@ -127,6 +127,8 @@
                      :placeholder="'请选择' + f.label">
             <el-option v-for="o in f.options" :key="o.value" :label="o.label" :value="o.value" />
           </el-select>
+          <el-input v-else-if="f.type === 'json'" v-model="form[f.prop]" type="textarea" :rows="4"
+                    :placeholder="f.placeholder || '请输入 JSON'" />
           <el-input v-else v-model="form[f.prop]" :type="f.type || 'text'" />
         </el-form-item>
       </el-form>

@@ -47,7 +47,7 @@
           scene-mode="demo" :telemetry="telemetry" :route-points="routePoints" :detections="demoDetections"
           @select-detection="selected = $event" @open-inspection="$router.push('/video-inspections')" />
         <div class="scene-caption">
-          <span><i class="online-dot" /> 图传链路稳定</span><span>GPS RTK FIX</span><span>航线进度 68%</span>
+          <span><i class="online-dot" /> 图传链路稳定</span><span>GPS RTK FIX</span><span>航线进度 {{ routeProgress }}%</span>
           <b v-if="selected">目标：{{ selected.label }} · 置信度 {{ Math.round(selected.confidence * 100) }}%</b>
         </div>
         <div class="cockpit-chain" aria-label="智能巡检处理链">
@@ -117,6 +117,19 @@ const healthState = computed(() => health.value === 'online' ? 'online' : health
 const healthText = computed(() => health.value === 'online' ? '系统在线' : health.value === 'offline' ? '状态未知' : '正在检查')
 const generatedText = computed(() => stats.generated_at ? `更新于 ${stats.generated_at}` : '等待数据')
 const trend = computed(() => stats.trends[0] || { labels: [], values: [] })
+const routeProgress = computed(() => {
+  const cards = stats.cards || []
+  const progressCard = cards.find((c) => typeof c.value === 'number' && c.label?.includes('进度'))
+  if (progressCard) return Math.round(progressCard.value)
+  const tables = stats.tables || []
+  for (const t of tables) {
+    if (t.rows && t.rows.length) {
+      const done = t.rows.filter((r) => r.status === 'completed').length
+      if (t.rows.length) return Math.round((done / t.rows.length) * 100)
+    }
+  }
+  return 0
+})
 const riskItems = computed(() => {
   const dist = stats.distributions.find((item) => item.key === 'risk_levels')?.items || []
   return dist.length ? dist : ['Ⅰ级', 'Ⅱ级', 'Ⅲ级', 'Ⅳ级'].map((label) => ({ label, value: 0 }))

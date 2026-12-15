@@ -9,15 +9,17 @@
 <script setup>
 import { computed, ref, watchPostEffect } from 'vue'
 
-const props = defineProps({ expanded: Boolean })
-const designWidth = 1920
-const designHeight = 1080
+const props = defineProps({
+  expanded: Boolean,
+  designWidth: { type: Number, default: 5120 },
+  designHeight: { type: Number, default: 2160 },
+})
 const viewport = ref(null)
 const scale = ref(0)
 
 const canvasStyle = computed(() => props.expanded ? {
-  width: `${designWidth}px`,
-  height: `${designHeight}px`,
+  width: `${props.designWidth}px`,
+  height: `${props.designHeight}px`,
   '--stage-scale': scale.value,
   visibility: scale.value > 0 ? undefined : 'hidden',
 } : undefined)
@@ -27,7 +29,7 @@ watchPostEffect((onCleanup) => {
   if (!props.expanded || !element) return
 
   const measure = () => {
-    scale.value = Math.min(element.clientWidth / designWidth, element.clientHeight / designHeight)
+    scale.value = Math.min(element.clientWidth / props.designWidth, element.clientHeight / props.designHeight)
   }
 
   measure()
@@ -61,6 +63,7 @@ watchPostEffect((onCleanup) => {
   top: 50%;
   left: 50%;
   display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
   transform: translate(-50%, -50%) scale(var(--stage-scale));
   transform-origin: center;
 }
