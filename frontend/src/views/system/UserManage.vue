@@ -2,7 +2,7 @@
   <div class="page-card">
     <div class="toolbar">
       <el-button type="primary" :icon="Plus" @click="openForm()">新增用户</el-button>
-      <el-select v-model="role" clearable placeholder="角色筛选" style="width:150px" @change="load">
+      <el-select v-model="role" clearable placeholder="角色筛选" style="width:150px" @change="reloadFirstPage">
         <el-option v-for="r in roles" :key="r.code" :label="r.name" :value="r.code" />
       </el-select>
       <el-button :icon="Refresh" @click="load">刷新</el-button>
@@ -36,6 +36,12 @@
       </el-table-column>
       <template #empty><div class="muted" style="padding:16px 0">暂无用户</div></template>
     </el-table>
+    <div class="list-pager">
+      <span class="muted">共 {{ total }} 个用户</span>
+      <el-pagination v-model:current-page="page" v-model:page-size="pageSize" :total="total"
+                     :page-sizes="PAGE_SIZE_OPTIONS" layout="sizes, prev, pager, next"
+                     @current-change="load" @size-change="reloadFirstPage" />
+    </div>
 
     <el-dialog v-model="visible" :title="form.id ? '编辑用户' : '新增用户'" width="460px">
       <el-form :model="form" label-width="90px">
@@ -68,10 +74,14 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { Plus, Refresh } from '@element-plus/icons-vue'
 import { usersApi } from '@/api'
 import { metaApi } from '@/api'
+import { DEFAULT_PAGE_SIZE, PAGE_SIZE_OPTIONS, normalizeListResponse } from '@/utils/pagination'
 
 const rows = ref([])
 const roles = ref([])
 const role = ref('')
+const total = ref(0)
+const page = ref(1)
+const pageSize = ref(DEFAULT_PAGE_SIZE)
 const loading = ref(false)
 const visible = ref(false)
 const form = reactive({ id: null, username: '', password: '', real_name: '', role: 'operator', org: '', phone: '' })
@@ -80,8 +90,23 @@ const roleName = (r) => (roles.value.find((x) => x.code === r) || {}).name || r
 
 async function load() {
   loading.value = true
-  try { rows.value = await usersApi.list(role.value ? { role: role.value } : undefined) }
-  finally { loading.value = false }
+  try {
+    const params = { page: page.value, page_size: pageSize.value }
+    if (role.value) params.role = role.value
+    const result = normalizeListResponse(await usersApi.list(params))
+    rows.value = result.items
+    total.value = result.total
+    if (result.paginated && result.pages > 0 && page.value > result.pages) {
+      page.value = result.pages
+      loading.value = false
+      return load()
+    }
+  } finally { loading.value = false }
+}
+
+function reloadFirstPage() {
+  page.value = 1
+  load()
 }
 
 function openForm(row) {
@@ -124,3 +149,7 @@ async function onDelete(row) {
 
 onMounted(async () => { roles.value = await metaApi.roles(); load() })
 </script>
+
+<style scoped>
+.list-pager { display: flex; justify-content: space-between; align-items: center; margin-top: 12px; }
+</style>

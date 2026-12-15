@@ -47,7 +47,12 @@ class FakeDb:
      ("staging", True, False), ("dev", False, False)],
 )
 def test_demo_login_availability_requires_safe_environment(env, enabled, expected):
-    settings = Settings(app_env=env, demo_login_enabled=enabled, _env_file=None)
+    production_credentials = ({
+        "jwt_secret": "test-only-secret-0123456789-0123456789",
+        "database_url": "mysql+pymysql://app:strongpass@mysql:3306/uav_its",
+    } if env == "prod" else {})
+    settings = Settings(app_env=env, demo_login_enabled=enabled,
+                        _env_file=None, **production_credentials)
     assert settings.demo_login_available is expected
 
 

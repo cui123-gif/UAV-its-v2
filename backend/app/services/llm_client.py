@@ -16,17 +16,8 @@ class LLMClient:
     def __init__(self):
         self.settings = get_settings()
 
-    def chat(self, messages: list[dict], temperature: float, max_tokens: int) -> str:
-        if not self.settings.llm_configured:
-            raise LLMServiceError(503, "企业大模型尚未配置")
+    def _post(self, payload: dict) -> dict:
         endpoint = f"{self.settings.llm_base_url.rstrip('/')}/chat/completions"
-        payload = {
-            "model": self.settings.llm_model,
-            "messages": messages,
-            "temperature": temperature,
-            "max_tokens": max_tokens,
-            "stream": False,
-        }
         try:
             with httpx.Client(timeout=self.settings.llm_timeout_seconds) as client:
                 response = client.post(endpoint, json=payload, headers={
@@ -46,9 +37,40 @@ class LLMClient:
         if response.status_code >= 400:
             raise LLMServiceError(502, "企业大模型拒绝了本次请求")
         try:
-            content = response.json()["choices"][0]["message"]["content"].strip()
+            return response.json()["choices"][0]["message"]
         except (KeyError, IndexError, TypeError, ValueError) as exc:
             raise LLMServiceError(502, "企业大模型返回格式异常") from exc
+
+    def chat(self, messages: list[dict], temperature: float, max_tokens: int) -> str:
+        if not self.settings.llm_configured:
+            raise LLMServiceError(503, "企业大模型尚未配置")
+        message = self._post({
+            "model": self.settings.llm_model,
+            "messages": messages,
+            "temperature": temperature,
+            "max_tokens": max_tokens,
+            "stream": False,
+        })
+        content = (message.get("content") or "").strip()
         if not content:
             raise LLMServiceError(502, "企业大模型未返回有效内容")
         return content
+
+    def chat_with_tools(self, messages: list[dict], tools: list[dict],
+                        temperature: float, max_tokens: int) -> dict:
+        """返回 {"content": str|None, "tool_calls": list|None}。"""
+        if not self.settings.llm_configured:
+            raise LLMServiceError(503, "企业大模型尚未配置")
+        message = self._post({
+            "model": self.settings.llm_model,
+            "messages": messages,
+            "temperature": temperature,
+            "max_tokens": max_tokens,
+            "stream": False,
+            "tools": tools,
+            "tool_choice": "auto",
+        })
+        return {
+            "content": (message.get("content") or "").strip() or None,
+            "tool_calls": message.get("tool_calls"),
+        }

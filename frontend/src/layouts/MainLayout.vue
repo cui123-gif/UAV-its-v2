@@ -1,5 +1,8 @@
 <template>
-  <div class="layout" :class="{ 'layout--collapsed': collapsed, 'layout--mobile-open': mobileOpen }">
+  <div class="layout" :class="{
+    'layout--collapsed': collapsed && !isViewerScreen, 'layout--mobile-open': mobileOpen,
+    'layout--viewer-screen': isViewerScreen, 'layout--viewer-nav-open': viewerNavOpen,
+  }">
     <button v-if="mobileOpen" class="mobile-mask" aria-label="关闭导航" @click="mobileOpen = false" />
     <aside class="aside">
       <div class="logo">
@@ -27,7 +30,11 @@
     <div class="main">
       <header class="header">
         <div class="header-leading">
-          <button class="shell-icon" aria-label="切换导航" @click="toggleMenu"><el-icon><Fold /></el-icon></button>
+          <button class="shell-icon" :aria-label="navButtonLabel" :title="navButtonLabel"
+            :aria-expanded="isViewerScreen ? viewerNavOpen || mobileOpen : undefined" @click="toggleMenu">
+            <el-icon><component :is="isViewerScreen && !viewerNavOpen && !mobileOpen ? Expand : Fold" /></el-icon>
+            <span v-if="isViewerScreen" class="viewer-nav-label">目录</span>
+          </button>
           <div class="header-context"><span>{{ roleTitle }}</span><el-breadcrumb separator="/"><el-breadcrumb-item to="/home">工作台</el-breadcrumb-item><el-breadcrumb-item v-if="currentTitle !== '专属工作台'">{{ currentTitle }}</el-breadcrumb-item></el-breadcrumb></div>
         </div>
         <el-input v-model="search" class="shell-search" placeholder="搜索菜单与功能" clearable @focus="searchOpen = true" />
@@ -67,7 +74,7 @@
         </div>
       </header>
 
-      <nav class="shell-tabs" aria-label="访问页签">
+      <nav v-if="!isViewerScreen" class="shell-tabs" aria-label="访问页签">
         <button v-for="tab in tabs" :key="tab.path" :class="{ active: route.path === tab.path }" @click="goTo(tab.path)">{{ tab.title }}<span v-if="tab.path !== '/home'" aria-label="关闭页签" @click.stop="closeTab(tab.path)">×</span></button>
       </nav>
       <div class="content"><router-view /></div>
@@ -95,7 +102,7 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { ArrowDown, Bell, Fold, Key, SwitchButton, User } from '@element-plus/icons-vue'
+import { ArrowDown, Bell, Expand, Fold, Key, SwitchButton, User } from '@element-plus/icons-vue'
 import { useAuthStore } from '@/stores/auth'
 import { menuOfRole } from '@/menu'
 import request from '@/api/request'
@@ -117,6 +124,7 @@ const HOME_TITLE = {
 }
 
 const menus = computed(() => menuOfRole(auth.role))
+const isViewerScreen = computed(() => route.name === 'home' && auth.role === 'viewer')
 const roleColor = computed(() => ROLE_COLOR[auth.role] || '#1a73e8')
 const roleTitle = computed(() => HOME_TITLE[auth.role] || '工作台')
 const mustChange = computed(() => auth.user?.must_change_password === true)
@@ -126,6 +134,11 @@ const pwdVisible = ref(false)
 const pwd = ref({ old: '', next: '' })
 const collapsed = ref(false)
 const mobileOpen = ref(false)
+const viewerNavOpen = ref(false)
+const navButtonLabel = computed(() => {
+  if (!isViewerScreen.value) return '切换导航'
+  return viewerNavOpen.value || mobileOpen.value ? '隐藏目录' : '显示目录'
+})
 const search = ref('')
 const searchOpen = ref(false)
 const aiConfigured = ref(false)
@@ -134,7 +147,11 @@ const flatMenus = computed(() => menus.value.flatMap((item) => item.children || 
 const currentTitle = computed(() => flatMenus.value.find((item) => route.path === item.path || route.path.startsWith(`${item.path}/`))?.title || route.meta.title || '工作台')
 const searchResults = computed(() => flatMenus.value.filter((item) => !search.value || item.title.includes(search.value.trim())).slice(0, 8))
 function goTo(path) { searchOpen.value = false; mobileOpen.value = false; router.push(path) }
-function toggleMenu() { if (window.innerWidth <= 760) mobileOpen.value = !mobileOpen.value; else collapsed.value = !collapsed.value }
+function toggleMenu() {
+  if (window.innerWidth <= 760) mobileOpen.value = !mobileOpen.value
+  else if (isViewerScreen.value) viewerNavOpen.value = !viewerNavOpen.value
+  else collapsed.value = !collapsed.value
+}
 function openAssistant() { window.dispatchEvent(new CustomEvent('uavits:assistant-open')) }
 function closeTab(path) {
   tabs.value = tabs.value.filter((tab) => tab.path !== path)
@@ -144,6 +161,7 @@ watch(() => route.path, (path) => {
   const title = flatMenus.value.find((item) => path === item.path || path.startsWith(`${item.path}/`))?.title || '详情'
   if (!tabs.value.some((tab) => tab.path === path)) tabs.value.push({ path, title })
   mobileOpen.value = false
+  viewerNavOpen.value = false
 }, { immediate: true })
 
 async function loadTodos() {
@@ -208,4 +226,18 @@ onMounted(() => {
 .logo small { display: block; font-size: 10px; color: #7f96ae; font-weight: 400; }
 .dropdown-link { display: flex; align-items: center; gap: 6px; cursor: pointer; outline: none; }
 .menu { border-right: none; }
+.layout--viewer-screen .content { padding: 0; overflow: hidden; }
+.layout--viewer-screen .header { height: 48px; padding-inline: 16px; }
+.layout--viewer-screen .header-context { display: none; }
+.layout--viewer-screen .shell-icon { display: flex; gap: 6px; width: auto; height: 29px; padding-inline: 7px; }
+.layout--viewer-screen .ai-header-button { padding-block: 5px; }
+.viewer-nav-label { color: #a8c3dc; font-size: 12px; }
+@media (min-width: 761px) {
+  .layout--viewer-screen:not(.layout--viewer-nav-open) .aside { display: none; }
+}
+@media (max-width: 760px) {
+  .layout--viewer-screen:not(.layout--mobile-open) .aside { visibility: hidden; }
+  .layout--viewer-screen .shell-search { display: none; }
+  .viewer-nav-label { display: none; }
+}
 </style>

@@ -9,7 +9,11 @@ const crud = (base) => ({
 
 export const roadsApi = crud('/roads')
 export const devicesApi = crud('/devices')
-export const routesApi = crud('/routes')
+export const routesApi = {
+  ...crud('/routes'),
+  get: (id) => request.get(`/routes/${id}`),
+  kml: (id) => request.get(`/routes/${id}/kml`, { responseType: 'blob' }),
+}
 
 export const tasksApi = {
   ...crud('/tasks'),
@@ -31,7 +35,7 @@ export const imagesApi = {
 export const detectionsApi = {
   list: (params) => request.get('/detections', { params }),
   get: (id) => request.get(`/detections/${id}`),
-  detectImage: (imageId) => request.post(`/detections/detect/image/${imageId}`),
+  detectImage: (imageId, params) => request.post(`/detections/detect/image/${imageId}`, null, { params }),
   detectTask: (taskId) => request.post(`/detections/detect/task/${taskId}`),
 }
 
@@ -64,6 +68,7 @@ export const systemApi = {
   params: () => request.get('/params'),
   setParam: (key, value) => request.put(`/params/${key}`, { param_value: value }),
   logs: (params) => request.get('/logs', { params }),
+  purgeLogs: () => request.post('/logs/purge'),
 }
 
 export const reportApi = {
@@ -88,10 +93,25 @@ export const videoInspectionsApi = {
     timeout: 30 * 60 * 1000,
   }),
   retry: (id) => request.post(`/video-inspections/${id}/retry`),
+    annotatedVideo: (id) => request.get(`/video-inspections/${id}/annotated-video`, {
+      responseType: 'blob', timeout: 30 * 60 * 1000,
+    }),
 }
 
 export const aiApi = {
   status: () => request.get('/ai/status', { timeout: 40000 }),
   chat: (data) => request.post('/ai/chat', data, { timeout: 40000 }),
   report: (data) => request.post('/ai/report', data, { timeout: 40000 }),
+  screen: (data) => request.post('/ai/screen', data, { timeout: 60000 }),
+  screenProgress: (jobId) => request.get(`/ai/screen/${jobId}/progress`),
+  verify: (data) => request.post('/ai/verify', data, { timeout: 60000 }),
+  submit: (data) => request.post('/ai/submit', data),
+  assessmentDraft: (data) => request.post('/ai/assessment/draft', data),
+  assessmentConfirm: (draftId, data) => request.post(`/ai/assessment/${draftId}/confirm`, data),
+  reportDraft: (data) => request.post('/ai/report/draft', data),
+  orderDraft: (data) => request.post('/ai/order/draft', data),
+  judgements: (params) => request.get('/ai/judgements', { params }),
+  hardExamples: (params) => request.get('/ai/hard_examples', { params }),
+  createHardExample: (data) => request.post('/ai/hard_examples', data),
+  annotateHardExample: (id, data) => request.patch(`/ai/hard_examples/${id}/annotate`, data),
 }

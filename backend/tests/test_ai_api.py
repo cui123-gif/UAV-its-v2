@@ -19,6 +19,10 @@ class StubLLM:
         self.calls.append({"messages": messages, "temperature": temperature, "max_tokens": max_tokens})
         return "## 小路建议\n请先安排人工复核。"
 
+    def chat_with_tools(self, messages, tools, temperature, max_tokens):
+        self.calls.append({"messages": messages, "temperature": temperature, "max_tokens": max_tokens})
+        return {"content": "## 小路建议\n请先安排人工复核。", "tool_calls": None}
+
 
 def build_client(monkeypatch, role="decision"):
     engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)

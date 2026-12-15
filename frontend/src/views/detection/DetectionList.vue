@@ -1,5 +1,5 @@
 <template>
-  <div class="business-page">
+  <div class="business-page detection-list">
     <header class="business-hero detection-hero">
       <div class="detection-fx" aria-hidden="true">
         <span class="detection-fx__box detection-fx__box--a"><b>Ⅱ</b></span>
@@ -99,12 +99,36 @@
           <el-option label="误报" value="false_positive" />
         </el-select>
         <el-checkbox v-model="onlySuspect">仅看疑似</el-checkbox>
+        <el-select v-model="category" clearable placeholder="病害类别" aria-label="病害类别"
+                   style="width:145px" @change="load">
+          <el-option v-for="item in cats" :key="item.cls" :label="item.name" :value="item.cls" />
+        </el-select>
+        <el-select v-model="sort" aria-label="检测结果排序" style="width:150px" @change="load">
+          <el-option label="危害等级优先" value="severity" />
+          <el-option label="置信度从低到高" value="confidence_asc" />
+          <el-option label="置信度从高到低" value="confidence_desc" />
+        </el-select>
+        <div class="confidence-range">
+          <span>置信度范围</span>
+          <el-input-number v-model="minConfidence" aria-label="最低置信度" placeholder="最低"
+                           :min="0" :max="1" :step="0.01" :controls="false" @change="load" />
+          <span aria-hidden="true">–</span>
+          <el-input-number v-model="maxConfidence" aria-label="最高置信度" placeholder="最高"
+                           :min="0" :max="1" :step="0.01" :controls="false" @change="load" />
+        </div>
         <el-button :icon="Refresh" @click="load">刷新</el-button>
         <el-button v-if="auth.can('detect:trigger')" type="primary" :icon="Aim"
-                   @click="$router.push('/images')">去触发检测</el-button>
+                   @click="router.push('/images')">去触发检测</el-button>
+      </div>
+
+      <div v-if="activeTags.length" class="scope-tags" data-testid="scope-tags">
+        <span class="scope-label">当前范围</span>
+        <el-tag v-for="tag in activeTags" :key="tag.key" closable size="small" type="info"
+                data-testid="scope-tag" @close="clearFilter(tag.key)">{{ tag.label }}</el-tag>
       </div>
 
       <el-table :data="sortedRows" v-loading="loading" class="business-table">
+        <el-table-column prop="id" label="ID" width="70" />
         <el-table-column label="缩略图" width="112">
           <template #default="{ row }">
             <div class="thumb">
@@ -146,24 +170,37 @@
             </span>
           </template>
         </el-table-column>
+        <el-table-column label="关联任务 / 来源" min-width="210">
+          <template #default="{ row }">
+            <div class="source-cell" data-testid="source-cell">
+              <button v-if="taskIdOf(row)" type="button" class="link-btn" data-testid="source-task"
+                      @click="goTask(row)">{{ row.task_code || `任务 #${taskIdOf(row)}` }}</button>
+              <span v-else class="muted">任务未知</span>
+              <button v-if="videoJobIdOf(row)" type="button" class="link-btn is-video" data-testid="source-video"
+                      @click="goVideo(row)">视频帧{{ frameLabel(row) }}</button>
+              <span v-else class="source-image" data-testid="source-image">影像采集</span>
+            </div>
+          </template>
+        </el-table-column>
         <el-table-column label="检测时间" width="150">
           <template #default="{ row }">{{ formatTime(row.created_at || row.image?.shoot_time) }}</template>
         </el-table-column>
         <el-table-column label="操作" width="150" fixed="right">
           <template #default="{ row }">
             <el-button link @click="showDetail(row)">查看</el-button>
-            <el-button v-if="auth.can('detect:trigger')" link type="primary" @click="onAssess(row)">生成评估</el-button>
+            <el-button v-if="auth.can('assessment:write')" link type="primary" @click="onAssess(row)">生成评估</el-button>
           </template>
         </el-table-column>
         <template #empty>
           <div class="business-empty">
             <span>◇</span>
-            <b>暂无检测结果</b>
-            <p>检测结果只能由真实 AI 推理产生：请先在影像管理上传影像并触发检测（当前权重未部署时检测接口会返回 503 提示）。</p>
+            <b>{{ activeTags.length ? '当前筛选条件下暂无检测结果' : '暂无检测结果' }}</b>
+            <p v-if="activeTags.length">可清除当前范围或调整筛选条件后重试。</p>
+            <p v-else>检测结果只能由真实 AI 推理产生：请先在影像管理上传影像并触发检测（当前权重未部署时检测接口会返回 503 提示）。</p>
           </div>
         </template>
       </el-table>
-      <div class="business-panel__footer">显示 {{ sortedRows.length }} 条检测结果 <span>按关联任务分组 · 标注框为模型原始输出</span></div>
+      <div class="business-panel__footer">显示 {{ sortedRows.length }} 条检测结果 <span>标注框为模型原始输出</span></div>
     </section>
 
     <el-dialog v-model="visible" title="检测详情" width="min(860px, 94vw)">
@@ -184,33 +221,73 @@
           <div><dt>复核状态</dt><dd>{{ reviewLabel(cur.review_status) }}</dd></div>
           <div><dt>检测时间</dt><dd>{{ formatTime(cur.created_at || cur.image?.shoot_time) }}</dd></div>
           <div><dt>影像文件</dt><dd>{{ cur.image?.filename || '-' }}</dd></div>
-          <div><dt>关联任务</dt><dd>{{ cur.task_id ? `#${cur.task_id}` : '未关联' }}</dd></div>
+          <div>
+            <dt>关联任务</dt>
+            <dd>
+              <button v-if="taskIdOf(cur)" type="button" class="link-btn" @click="goTask(cur)">
+                {{ cur.task_code || `任务 #${taskIdOf(cur)}` }}
+              </button>
+              <span v-else>未关联</span>
+            </dd>
+          </div>
+          <div><dt>关联航线</dt><dd>{{ routeText }}</dd></div>
+          <div><dt>GPS 坐标</dt><dd data-testid="detail-gps">{{ gpsText }}</dd></div>
+          <div><dt>检测来源</dt><dd>{{ sourceText }}</dd></div>
+          <div v-if="cur.source_model_id"><dt>补充模型</dt><dd>{{ cur.source_model_id }}</dd></div>
+          <div>
+            <dt>模型台账</dt>
+            <dd>{{ cur.source_model_sha256 && cur.model_version_id
+              ? `版本 #${cur.model_version_id}` : (cur.source_model_sha256 ? '未登记' : '来源未验证') }}</dd>
+          </div>
+          <div v-if="cur.source_model_sha256"><dt>模型 SHA-256</dt><dd>{{ cur.source_model_sha256 }}</dd></div>
         </dl>
       </div>
+      <template #footer>
+        <el-button @click="visible = false">关闭</el-button>
+        <el-button v-if="cur" data-testid="map-link" @click="goMap(cur)">在地图查看</el-button>
+        <el-button v-if="cur && videoJobIdOf(cur)" @click="goVideo(cur)">回到视频</el-button>
+      </template>
     </el-dialog>
   </div>
 </template>
 
 <script setup>
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { Aim, Refresh } from '@element-plus/icons-vue'
 import { assessmentsApi, detectionsApi, tasksApi } from '@/api/business'
 import { useAuthStore } from '@/stores/auth'
+import { normalizeListResponse } from '@/utils/pagination'
 
 const auth = useAuthStore()
+const route = useRoute()
+const router = useRouter()
 const rows = ref([])
 const levels = ref([])
 const cats = ref([])
-const level = ref(null)
-const reviewStatus = ref('')
+const level = ref(route?.query?.level ? Number(route.query.level) : null)
+const reviewStatus = ref(route?.query?.review_status ? String(route.query.review_status) : '')
 const activeTask = ref('all')
 const onlySuspect = ref(false)
 const tasks = ref([])
+const category = ref('')
+const sort = ref('severity')
+const minConfidence = ref(null)
+const maxConfidence = ref(null)
+const filters = reactive({
+  job_id: route?.query?.job_id ? String(route.query.job_id) : '',
+  task_id: route?.query?.task_id ? String(route.query.task_id) : '',
+  route_id: route?.query?.route_id ? String(route.query.route_id) : '',
+  road_id: route?.query?.road_id ? String(route.query.road_id) : '',
+})
+const focusFrame = ref(route?.query?.frame != null && route.query.frame !== '' ? Number(route.query.frame) : null)
 const loading = ref(false)
 const visible = ref(false)
 const cur = ref(null)
+let latestLoad = 0
 
+const TAG_LABEL = { job_id: '视频检测任务', task_id: '巡检任务', route_id: '航线', road_id: '路段' }
 const REVIEW_LABEL = {
   pending: '待复核', confirmed: '已确认', modified: '已修正',
   rejected: '已驳回', false_positive: '误报',
@@ -222,7 +299,7 @@ const levelName = (l) => (levels.value.find((x) => x.level === l) || {}).name ||
 const reviewLabel = (s) => REVIEW_LABEL[s] || s || '待复核'
 
 const taskGroups = computed(() => {
-  const list = onlySuspect.value ? rows.value.filter((r) => r.suspect) : rows.value
+  const list = onlySuspect.value ? visibleRows.value.filter((r) => r.suspect) : visibleRows.value
   const map = new Map()
   list.forEach((r) => {
     const key = r.task_id || 'none'
@@ -253,7 +330,7 @@ const taskGroups = computed(() => {
 })
 
 const allStats = computed(() => {
-  const list = onlySuspect.value ? rows.value.filter((r) => r.suspect) : rows.value
+  const list = onlySuspect.value ? visibleRows.value.filter((r) => r.suspect) : visibleRows.value
   return {
     total: list.length,
     pending: list.filter((r) => (r.review_status || 'pending') === 'pending').length,
@@ -262,7 +339,7 @@ const allStats = computed(() => {
 })
 
 const sortedRows = computed(() => {
-  let list = onlySuspect.value ? rows.value.filter((r) => r.suspect) : rows.value
+  let list = onlySuspect.value ? visibleRows.value.filter((r) => r.suspect) : visibleRows.value
   if (activeTask.value !== 'all') {
     list = list.filter((r) => (r.task_id || 'none') === activeTask.value)
   }
@@ -327,6 +404,68 @@ function formatTime(value) {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`
 }
 
+const imageOf = (row) => row?.image || {}
+const taskIdOf = (row) => row?.task_id ?? imageOf(row).task_id ?? null
+const videoJobIdOf = (row) => row?.video_job_id ?? imageOf(row).video_job_id ?? null
+const frameIndexOf = (row) => row?.frame_index ?? imageOf(row).frame_index ?? null
+const timestampOf = (row) => row?.timestamp_ms ?? imageOf(row).timestamp_ms ?? null
+
+const visibleRows = computed(() => {
+  if (focusFrame.value == null) return rows.value
+  const scoped = rows.value.filter((row) => frameIndexOf(row) === focusFrame.value)
+  return scoped.length ? scoped : rows.value
+})
+
+const activeTags = computed(() => {
+  const tags = Object.keys(filters)
+    .filter((key) => filters[key])
+    .map((key) => ({ key, label: `${TAG_LABEL[key]} #${filters[key]}` }))
+  if (level.value) tags.push({ key: 'level', label: `危害等级 ${levelCode(level.value)}` })
+  if (reviewStatus.value) tags.push({ key: 'review_status', label: `复核状态 ${REVIEW_LABEL[reviewStatus.value] || reviewStatus.value}` })
+  if (category.value) tags.push({ key: 'cls', label: clsName(category.value) })
+  if (minConfidence.value != null) tags.push({ key: 'min_conf', label: `置信度 ≥ ${minConfidence.value}` })
+  if (maxConfidence.value != null) tags.push({ key: 'max_conf', label: `置信度 ≤ ${maxConfidence.value}` })
+  if (focusFrame.value != null) tags.push({ key: 'frame', label: `定位视频帧 #${focusFrame.value}` })
+  return tags
+})
+
+function frameLabel(row) {
+  const frame = frameIndexOf(row)
+  const at = timestampOf(row)
+  const parts = []
+  if (frame != null) parts.push(`#${frame}`)
+  if (at != null) parts.push(clock(at))
+  return parts.length ? ` ${parts.join(' · ')}` : ''
+}
+function clock(ms) {
+  if (!Number.isFinite(ms)) return '时刻未知'
+  const total = Math.floor(ms / 1000)
+  return `${String(Math.floor(total / 60)).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}`
+}
+const gpsText = computed(() => {
+  const image = imageOf(cur.value)
+  const lat = cur.value?.gps_lat ?? image.gps_lat
+  const lng = cur.value?.gps_lng ?? image.gps_lng
+  if (lat == null || lng == null) return '接口未返回坐标'
+  return `${Number(lat).toFixed(6)}, ${Number(lng).toFixed(6)}`
+})
+const routeText = computed(() => {
+  const item = cur.value
+  if (!item) return '接口未返回'
+  if (item.route?.name || item.route?.code) return `${item.route.name || item.route.code}`
+  if (item.route_name) return item.route_name
+  if (item.route_id) return `航线 #${item.route_id}`
+  if (item.task?.route_id) return `航线 #${item.task.route_id}`
+  return '接口未返回'
+})
+const sourceText = computed(() => {
+  const job = cur.value && videoJobIdOf(cur.value)
+  if (!job) return '来自影像批量检测'
+  const frame = cur.value && frameIndexOf(cur.value)
+  const at = cur.value && timestampOf(cur.value)
+  return `来自视频检测任务 #${job}${frame != null ? ` · 帧 #${frame}` : ''}${at != null ? ` · ${clock(at)}` : ''}`
+})
+
 const hasBox = (row) => Array.isArray(row.bbox) && row.bbox.length === 4 && Number(row.bbox[2]) > 0
 
 function boxStyle(bbox) {
@@ -334,24 +473,61 @@ function boxStyle(bbox) {
   return { left: `${x * 100}%`, top: `${y * 100}%`, width: `${w * 100}%`, height: `${h * 100}%` }
 }
 
+function buildParams() {
+  const p = {}
+  if (level.value) p.level = level.value
+  if (reviewStatus.value) p.review_status = reviewStatus.value
+  if (category.value) p.cls = category.value
+  if (sort.value !== 'severity') p.sort = sort.value
+  if (minConfidence.value != null) p.min_conf = minConfidence.value
+  if (maxConfidence.value != null) p.max_conf = maxConfidence.value
+  for (const key of Object.keys(filters)) if (filters[key]) p[key] = filters[key]
+  return p
+}
+
 async function load() {
+  const params = buildParams()
+  const currentLoad = ++latestLoad
+  if (params.min_conf > params.max_conf) {
+    loading.value = false
+    rows.value = []
+    ElMessage.warning('最低置信度不能大于最高置信度')
+    return
+  }
   loading.value = true
   try {
-    const p = {}
-    if (level.value) p.level = level.value
-    if (reviewStatus.value) p.review_status = reviewStatus.value
-    rows.value = await detectionsApi.list(p)
+    const result = await detectionsApi.list(params)
+    if (currentLoad === latestLoad) rows.value = normalizeListResponse(result).items
   } catch {
-    rows.value = []
+    if (currentLoad === latestLoad) rows.value = []
   } finally {
-    loading.value = false
+    if (currentLoad === latestLoad) loading.value = false
   }
 }
 
-function showDetail(row) {
-  cur.value = row
-  visible.value = true
+function clearFilter(key) {
+  if (key === 'level') level.value = null
+  else if (key === 'review_status') reviewStatus.value = ''
+  else if (key === 'cls') category.value = ''
+  else if (key === 'min_conf') minConfidence.value = null
+  else if (key === 'max_conf') maxConfidence.value = null
+  else if (key === 'frame') { focusFrame.value = null; return }
+  else if (key in filters) filters[key] = ''
+  load()
 }
+
+function goTask(row) { const id = taskIdOf(row); if (id) router.push(`/tasks/${id}`) }
+function goVideo(row) {
+  const job = videoJobIdOf(row)
+  const task = taskIdOf(row)
+  const query = new URLSearchParams()
+  if (task) query.set('task_id', String(task))
+  query.set('job_id', String(job))
+  router.push(`/video-inspections?${query.toString()}`)
+}
+function goMap(row) { if (row?.id != null) router.push(`/map?detection=${row.id}`) }
+
+function showDetail(row) { cur.value = row; visible.value = true }
 
 async function onAssess(row) {
   await assessmentsApi.generate(row.id)
@@ -369,6 +545,7 @@ onMounted(async () => {
     tasks.value = []
   }
 })
+defineExpose({ load, filters, level, reviewStatus, focusFrame, clearFilter, buildParams })
 </script>
 
 <style scoped>
@@ -422,6 +599,14 @@ onMounted(async () => {
   .detection-stats { grid-template-columns: 1fr; }
   .detail { grid-template-columns: 1fr; }
 }
+.confidence-range { display: inline-flex; align-items: center; gap: 6px; }
+.confidence-range .el-input-number { width: 72px; }
+.scope-tags{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px}
+.scope-label{font-size:10px;color:#8fb5c9}
+.source-cell{display:flex;flex-direction:column;gap:4px}
+.link-btn{border:0;background:transparent;color:#2bd6ff;font-size:11px;cursor:pointer;padding:0;text-align:left}
+.link-btn.is-video{color:#7ff0d5}
+.source-image,.source-cell .muted{color:#7c9cb0;font-size:10px}
 </style>
 
 <style scoped>

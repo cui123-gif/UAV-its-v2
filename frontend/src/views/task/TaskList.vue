@@ -56,7 +56,7 @@
       </div>
       <div v-if="loadError" class="crud-error">任务加载失败 <el-button link type="primary" @click="load">重试</el-button></div>
       <div class="toolbar business-toolbar">
-        <el-select v-model="status" clearable placeholder="状态筛选" style="width:140px" @change="load">
+        <el-select v-model="status" clearable placeholder="状态筛选" style="width:140px" @change="reloadFirstPage">
           <el-option v-for="s in STATUS" :key="s.value" :label="s.label" :value="s.value" />
         </el-select>
         <el-button v-if="canWrite" type="primary" :icon="Plus" @click="openForm()">新建任务</el-button>
@@ -121,29 +121,35 @@
           </div>
         </template>
       </el-table>
-      <div class="business-panel__footer">显示 {{ rows.length }} 条任务 <span>状态由实际工作流更新</span></div>
+      <div class="business-panel__footer">
+        显示 {{ rows.length }} 条任务 · 共 {{ total }} 条
+        <span>状态由实际工作流更新</span>
+        <el-pagination v-model:current-page="page" v-model:page-size="pageSize" :total="total"
+                       :page-sizes="PAGE_SIZE_OPTIONS" layout="sizes, prev, pager, next"
+                       @current-change="load" @size-change="reloadFirstPage" />
+      </div>
     </section>
 
-    <el-dialog v-model="visible" title="新建巡检任务" width="520px">
-      <el-form :model="form" label-width="100px">
-        <el-form-item label="任务名称" required><el-input v-model="form.name" /></el-form-item>
-        <el-form-item label="巡检路段">
-          <el-select v-model="form.road_id" clearable style="width:100%">
+    <el-dialog v-model="visible" title="新建巡检任务" :width="dialogWidth">
+      <el-form :model="form" label-width="100px" :rules="formRules" ref="formRef">
+        <el-form-item label="任务名称" prop="name" required><el-input v-model="form.name" placeholder="请输入任务名称" /></el-form-item>
+        <el-form-item label="巡检路段" prop="road_id">
+          <el-select v-model="form.road_id" clearable placeholder="选择路段" style="width:100%">
             <el-option v-for="r in roads" :key="r.id" :label="r.name" :value="r.id" />
           </el-select>
         </el-form-item>
-        <el-form-item label="航线">
-          <el-select v-model="form.route_id" clearable style="width:100%">
+        <el-form-item label="航线" prop="route_id">
+          <el-select v-model="form.route_id" clearable placeholder="选择航线" style="width:100%">
             <el-option v-for="r in routes" :key="r.id" :label="r.name" :value="r.id" />
           </el-select>
         </el-form-item>
-        <el-form-item label="无人机">
-          <el-select v-model="form.device_id" clearable style="width:100%">
+        <el-form-item label="无人机" prop="device_id">
+          <el-select v-model="form.device_id" clearable placeholder="选择无人机" style="width:100%">
             <el-option v-for="d in devices" :key="d.id" :label="d.name" :value="d.id" />
           </el-select>
         </el-form-item>
-        <el-form-item label="计划日期"><el-date-picker v-model="form.planned_date" value-format="YYYY-MM-DD" /></el-form-item>
-        <el-form-item label="说明"><el-input v-model="form.description" type="textarea" /></el-form-item>
+        <el-form-item label="计划日期" prop="planned_date"><el-date-picker v-model="form.planned_date" value-format="YYYY-MM-DD" placeholder="选择日期" style="width:100%" /></el-form-item>
+        <el-form-item label="说明"><el-input v-model="form.description" type="textarea" :rows="2" /></el-form-item>
       </el-form>
       <template #footer>
         <el-button @click="visible = false">取消</el-button>
@@ -159,6 +165,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { Plus, Refresh } from '@element-plus/icons-vue'
 import { devicesApi, roadsApi, routesApi, tasksApi } from '@/api/business'
 import { useAuthStore } from '@/stores/auth'
+import { DEFAULT_PAGE_SIZE, PAGE_SIZE_OPTIONS, normalizeListResponse } from '@/utils/pagination'
 
 const auth = useAuthStore()
 const STATUS = [
@@ -176,12 +183,22 @@ const ALLOWED = {
   paused: ['resume', 'cancel'], completed: [], aborted: [], cancelled: [],
 }
 const rows = ref([])
+const total = ref(0)
+const page = ref(1)
+const pageSize = ref(DEFAULT_PAGE_SIZE)
 const loading = ref(false)
 const loadError = ref(false)
 const status = ref('')
 const visible = ref(false)
 const roads = ref([]); const routes = ref([]); const devices = ref([])
 const form = reactive({ name: '', road_id: null, route_id: null, device_id: null, planned_date: '', description: '' })
+const formRef = ref(null)
+const formRules = {
+  name: [{ required: true, message: '请填写任务名称', trigger: 'blur' }],
+  road_id: [{ required: true, message: '请选择巡检路段', trigger: 'change' }],
+  device_id: [{ required: true, message: '请选择无人机', trigger: 'change' }],
+}
+const dialogWidth = computed(() => 'min(520px, 94vw)')
 
 const canWrite = computed(() => auth.can('task:write'))
 
@@ -199,7 +216,7 @@ const routeMap = computed(() => {
 const stats = computed(() => {
   const list = rows.value
   return {
-    total: list.length,
+    total: total.value,
     running: list.filter((r) => r.status === 'running').length,
     completed: list.filter((r) => r.status === 'completed').length,
     attention: list.filter((r) => r.status === 'paused' || r.status === 'aborted').length,
@@ -243,9 +260,28 @@ function execRange(row) {
 
 async function load() {
   loading.value = true
-  try { rows.value = await tasksApi.list(status.value ? { status: status.value } : undefined); loadError.value = false }
-  catch { loadError.value = true; rows.value = [] }
-  finally { loading.value = false }
+  try {
+    const params = { page: page.value, page_size: pageSize.value }
+    if (status.value) params.status = status.value
+    const result = normalizeListResponse(await tasksApi.list(params))
+    rows.value = result.items
+    total.value = result.total
+    if (result.paginated && result.pages > 0 && page.value > result.pages) {
+      page.value = result.pages
+      loading.value = false
+      return load()
+    }
+    loadError.value = false
+  } catch {
+    loadError.value = true
+    rows.value = []
+    total.value = 0
+  } finally { loading.value = false }
+}
+
+function reloadFirstPage() {
+  page.value = 1
+  load()
 }
 
 function openForm() {
@@ -254,7 +290,12 @@ function openForm() {
 }
 
 async function submit() {
-  if (!form.name.trim()) return ElMessage.warning('请填写任务名称')
+  if (!formRef.value) return
+  try {
+    await formRef.value.validate()
+  } catch {
+    return
+  }
   try {
     await tasksApi.create({ ...form, name: form.name.trim() })
     ElMessage.success('任务已创建')
@@ -290,9 +331,9 @@ async function onAction(row, action) {
 onMounted(async () => {
   await load()
   const results = await Promise.allSettled([roadsApi.list(), routesApi.list(), devicesApi.list()])
-  roads.value = results[0].status === 'fulfilled' ? results[0].value : []
-  routes.value = results[1].status === 'fulfilled' ? results[1].value : []
-  devices.value = results[2].status === 'fulfilled' ? results[2].value : []
+  roads.value = results[0].status === 'fulfilled' ? normalizeListResponse(results[0].value).items : []
+  routes.value = results[1].status === 'fulfilled' ? normalizeListResponse(results[1].value).items : []
+  devices.value = results[2].status === 'fulfilled' ? normalizeListResponse(results[2].value).items : []
 })
 </script>
 

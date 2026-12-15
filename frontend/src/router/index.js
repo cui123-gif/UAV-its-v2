@@ -1,5 +1,6 @@
 import { createRouter, createWebHistory } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
+import { tokenStore } from '@/api'
 
 const routes = [
   { path: '/login', name: 'login', component: () => import('@/views/login/LoginView.vue'), meta: { public: true } },
@@ -21,6 +22,8 @@ const routes = [
       { path: 'assessments', name: 'assessments', component: () => import('@/views/assessment/AssessmentList.vue'), meta: { roles: ['admin', 'reviewer', 'decision', 'viewer'] } },
       { path: 'orders', name: 'orders', component: () => import('@/views/order/OrderList.vue'), meta: { roles: ['admin', 'operator', 'decision', 'viewer'] } },
       { path: 'map', name: 'map', component: () => import('@/views/map/MapView.vue'), meta: { roles: ['admin', 'operator', 'reviewer', 'decision', 'viewer'] } },
+      { path: 'sandbox', name: 'sandbox', component: () => import('@/views/sandbox/SandboxView.vue'), meta: { roles: ['viewer'] } },
+      { path: 'sandbox-laoshan', name: 'sandbox-laoshan', component: () => import('@/views/sandbox/SandboxLaoshanView.vue'), meta: { roles: ['viewer'] } },
       { path: 'report', name: 'report', component: () => import('@/views/report/ReportView.vue'), meta: { roles: ['admin', 'operator', 'reviewer', 'decision', 'viewer'] } },
       { path: 'system/users', name: 'system-users', component: () => import('@/views/system/UserManage.vue'), meta: { roles: ['admin'] } },
       { path: 'system/models', name: 'system-models', component: () => import('@/views/system/ModelManage.vue'), meta: { roles: ['admin'] } },
@@ -36,13 +39,14 @@ const router = createRouter({ history: createWebHistory(), routes })
 
 export async function authorizeRoute(to, auth) {
   if (to.meta.public) return true
-  if (!auth.isLogin || !auth.perms.length) {
-    if (!localStorage.getItem('uav_access')) return { name: 'login' }
-    try {
-      await auth.loadMe()
-    } catch {
-      return { name: 'login' }
-    }
+  if (!tokenStore.get()) return { name: 'login' }
+  try {
+    await auth.loadMe()
+  } catch {
+    tokenStore.clear()
+    auth.user = null
+    auth.perms = []
+    return { name: 'login' }
   }
   if (to.meta.roles && !to.meta.roles.includes(auth.role)) return { name: '403' }
   return true

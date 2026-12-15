@@ -1,64 +1,5 @@
 <template>
   <div class="ai-assistant">
-    <div class="ai-pet" :class="{ 'ai-pet--drag': dragging }" role="button" tabindex="0"
-         aria-label="打开小路 AI 助手" :style="{ left: pos.x + 'px', top: pos.y + 'px' }"
-         @pointerdown.prevent="onPointerDown" @keydown.enter.prevent="toggle" @keydown.space.prevent="toggle">
-      <svg class="ai-pet__body" viewBox="0 0 120 120" aria-hidden="true">
-        <defs>
-          <radialGradient id="pet-body" cx="0.34" cy="0.26" r="0.9">
-            <stop offset="0" stop-color="#a5f3ff" />
-            <stop offset="0.42" stop-color="#57a5ff" />
-            <stop offset="1" stop-color="#7d63ff" />
-          </radialGradient>
-          <linearGradient id="pet-star" x1="0" y1="0" x2="1" y2="1">
-            <stop offset="0" stop-color="#ffffff" />
-            <stop offset="1" stop-color="#cdf3ff" />
-          </linearGradient>
-          <radialGradient id="pet-aura" cx="0.5" cy="0.5" r="0.5">
-            <stop offset="0" stop-color="#67d9ff" stop-opacity="0.42" />
-            <stop offset="1" stop-color="#67d9ff" stop-opacity="0" />
-          </radialGradient>
-          <filter id="pet-soft" x="-60%" y="-60%" width="220%" height="220%">
-            <feGaussianBlur stdDeviation="2.4" />
-          </filter>
-        </defs>
-
-        <!-- 柔和光晕与投影 -->
-        <ellipse class="ai-pet__aura" cx="60" cy="60" rx="47" ry="47" />
-        <ellipse class="ai-pet__ground" cx="60" cy="106" rx="25" ry="4.6" />
-
-        <!-- 右上角星芒 -->
-        <path class="ai-pet__star" d="M92 12 l2.6 6.4 6.4 2.6 -6.4 2.6 -2.6 6.4 -2.6 -6.4 -6.4 -2.6 6.4 -2.6 z" />
-
-        <!-- 圆润主体与高光 -->
-        <circle class="ai-pet__head" cx="60" cy="60" r="38" />
-        <ellipse class="ai-pet__shine" cx="45" cy="37" rx="16" ry="9.5" />
-
-        <!-- 眼睛：外层眨眼，内层瞳孔跟随 -->
-        <g transform="translate(47 59)">
-          <g class="ai-pet__eye">
-            <g class="ai-pet__pupils" :transform="`translate(${pupil.x * 0.6} ${pupil.y * 0.6})`">
-              <circle class="ai-pet__pupil" r="5.6" />
-              <circle class="ai-pet__glint" cx="-1.8" cy="-2" r="1.7" />
-            </g>
-          </g>
-        </g>
-        <g transform="translate(73 59)">
-          <g class="ai-pet__eye">
-            <g class="ai-pet__pupils" :transform="`translate(${pupil.x * 0.6} ${pupil.y * 0.6})`">
-              <circle class="ai-pet__pupil" r="5.6" />
-              <circle class="ai-pet__glint" cx="-1.8" cy="-2" r="1.7" />
-            </g>
-          </g>
-        </g>
-
-        <path class="ai-pet__mouth" d="M51 73 q9 7 18 0" />
-        <ellipse class="ai-pet__cheek" cx="33" cy="70" rx="5" ry="3" />
-        <ellipse class="ai-pet__cheek" cx="87" cy="70" rx="5" ry="3" />
-      </svg>
-      <span class="ai-pet__label">小路</span>
-    </div>
-
     <section v-if="open" class="ai-assistant__panel" aria-label="小路 AI 助手面板">
       <header>
         <div class="ai-assistant__brand"><span>路</span><div><b>小路</b><small>企业智能巡检助手</small></div></div>
@@ -123,7 +64,7 @@
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import DOMPurify from 'dompurify'
 import { marked } from 'marked'
 import { aiApi, tasksApi } from '@/api/business'
@@ -141,83 +82,6 @@ const statusInfo = ref(null)
 const tasks = ref([])
 const selectedTaskId = ref(null)
 const { history, add, clear } = useAiHistory(props.userId)
-
-// ---- 桌宠：拖动、位置记忆、眼睛跟随 ----
-const PET_SIZE = 112
-const PET_STORAGE = 'uavits_ai_pet_pos'
-const pos = reactive({ x: 0, y: 0 })
-const pupil = ref({ x: 0, y: 0 })
-const dragging = ref(false)
-let dragMoved = false
-let startX = 0, startY = 0, originX = 0, originY = 0
-let pupilRaf = 0
-let pupilEvent = null
-
-function clampPos(x, y) {
-  const maxX = Math.max(0, window.innerWidth - PET_SIZE)
-  const maxY = Math.max(0, window.innerHeight - PET_SIZE)
-  return {
-    x: Math.min(Math.max(0, x), maxX),
-    y: Math.min(Math.max(0, y), maxY),
-  }
-}
-function loadPos() {
-  const fallback = clampPos(window.innerWidth - PET_SIZE - 26, window.innerHeight - PET_SIZE - 30)
-  try {
-    const saved = JSON.parse(localStorage.getItem(PET_STORAGE) || 'null')
-    if (saved && Number.isFinite(saved.x) && Number.isFinite(saved.y)) {
-      const next = clampPos(saved.x, saved.y)
-      pos.x = next.x; pos.y = next.y
-      return
-    }
-  } catch { /* 忽略损坏的本地缓存 */ }
-  pos.x = fallback.x; pos.y = fallback.y
-}
-function onPointerDown(event) {
-  if (event.button !== undefined && event.button !== 0) return
-  dragging.value = true
-  dragMoved = false
-  startX = event.clientX; startY = event.clientY
-  originX = pos.x; originY = pos.y
-  window.addEventListener('pointermove', onPointerMove)
-  window.addEventListener('pointerup', onPointerUp)
-}
-function onPointerMove(event) {
-  if (!dragging.value) return
-  const dx = event.clientX - startX
-  const dy = event.clientY - startY
-  if (!dragMoved && Math.hypot(dx, dy) < 5) return
-  dragMoved = true
-  const next = clampPos(originX + dx, originY + dy)
-  pos.x = next.x; pos.y = next.y
-}
-function onPointerUp() {
-  window.removeEventListener('pointermove', onPointerMove)
-  window.removeEventListener('pointerup', onPointerUp)
-  const wasClick = dragging.value && !dragMoved
-  if (dragMoved) localStorage.setItem(PET_STORAGE, JSON.stringify({ x: pos.x, y: pos.y }))
-  dragging.value = false
-  if (wasClick) toggle()
-}
-function updatePupil() {
-  pupilRaf = 0
-  if (!pupilEvent) return
-  const dx = pupilEvent.clientX - (pos.x + PET_SIZE / 2)
-  const dy = pupilEvent.clientY - (pos.y + PET_SIZE * 0.46)
-  const distance = Math.hypot(dx, dy)
-  const reach = Math.min(3.4, distance / 45)
-  pupil.value = distance > 1
-    ? { x: Number(((dx / distance) * reach).toFixed(2)), y: Number(((dy / distance) * reach).toFixed(2)) }
-    : { x: 0, y: 0 }
-}
-function onMouseMove(event) {
-  pupilEvent = event
-  if (!pupilRaf) pupilRaf = requestAnimationFrame(updatePupil)
-}
-function onResize() {
-  const next = clampPos(pos.x, pos.y)
-  pos.x = next.x; pos.y = next.y
-}
 
 const configured = computed(() => statusInfo.value?.llm?.configured === true)
 const statusText = computed(() => {
@@ -241,10 +105,6 @@ async function loadState() {
   } catch (exc) {
     error.value = exc.response?.data?.detail || 'AI 服务状态加载失败'
   }
-}
-async function toggle() {
-  open.value = !open.value
-  if (open.value) await loadState()
 }
 function ask(text) { input.value = text; send() }
 async function send() {
@@ -293,17 +153,9 @@ function downloadReport(content) {
 }
 function openFromEvent() { open.value = true; loadState() }
 onMounted(() => {
-  loadPos()
   window.addEventListener('uavits:assistant-open', openFromEvent)
-  window.addEventListener('mousemove', onMouseMove, { passive: true })
-  window.addEventListener('resize', onResize)
 })
 onBeforeUnmount(() => {
   window.removeEventListener('uavits:assistant-open', openFromEvent)
-  window.removeEventListener('mousemove', onMouseMove)
-  window.removeEventListener('resize', onResize)
-  window.removeEventListener('pointermove', onPointerMove)
-  window.removeEventListener('pointerup', onPointerUp)
-  if (pupilRaf) cancelAnimationFrame(pupilRaf)
 })
 </script>

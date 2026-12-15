@@ -13,4 +13,12 @@ describe('prepareCrudPayload', () => {
       { prop: 'road_id', label: '路段', type: 'number' },
     ])).toEqual({ data: { code: 'R1', altitude_m: 120, road_id: null } })
   })
+
+  it('prepares GeoJSON for a road update and supports clearing the geometry', () => {
+    const fields = [{ prop: 'geometry', label: '路段线形', type: 'json' }]
+    const geometry = { type: 'LineString', coordinates: [[102.7, 25], [102.71, 25]] }
+    expect(prepareCrudPayload({ geometry: JSON.stringify(geometry) }, fields)).toEqual({ data: { geometry } })
+    expect(prepareCrudPayload({ geometry: ' ' }, fields)).toEqual({ data: { geometry: null } })
+    expect(prepareCrudPayload({ geometry: '{' }, fields)).toEqual({ error: '路段线形必须是有效的 JSON' })
+  })
 })

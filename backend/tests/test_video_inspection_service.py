@@ -92,7 +92,106 @@ def test_process_video_persists_only_positive_sampled_frames(tmp_path, monkeypat
         assert db.query(Image).count() == 2
         assert db.query(Detection).count() == 2
         assert db.query(VideoJobFrame).count() == 2
+        ordered = db.query(Detection).order_by(Detection.id).all()
+        assert len(ordered) == 2
+        for detection, expected_track in zip(ordered, (1, 2)):
+            image = db.get(Image, detection.image_id)
+            assert json.loads(image.meta_raw)["track_ids"] == {str(detection.id): expected_track}
         assert task.image_count == 2
+        output = video_inspection.annotated_video_path(job)
+        assert output.is_file()
+        rendered = cv2.VideoCapture(str(output))
+        assert rendered.isOpened()
+        assert int(rendered.get(cv2.CAP_PROP_FRAME_COUNT)) == 6
+        ok, first_frame = rendered.read()
+        rendered.release()
+        assert ok
+        assert first_frame[:, :, 1].max() > 100  # yellow detection outline
+
+
+def test_process_image_persists_positive_result_without_creating_video(tmp_path, monkeypatch):
+    private, public = configure(monkeypatch, tmp_path)
+    source = private / "road.png"
+    assert cv2.imwrite(str(source), np.full((32, 48, 3), 80, dtype=np.uint8))
+    Session = make_session()
+    with Session() as db:
+        db.add(Task(id=1, code="TASK-001", name="图片检测", status="running", image_count=0))
+        db.add(VideoInspectionJob(
+            id=2, task_id=1, filename="road.png", storage_path="road.png",
+            video_format="PNG", size_bytes=source.stat().st_size, checksum="image-sha",
+            status="queued", progress_percent=0, sample_interval_seconds=2.0,
+        ))
+        db.commit()
+
+    video_inspection.process_video_job(2, session_factory=Session, detector=lambda *_a, **_k: raw_detection())
+
+    with Session() as db:
+        job = db.get(VideoInspectionJob, 2)
+        image = db.query(Image).one()
+        detection = db.query(Detection).one()
+        frame = db.query(VideoJobFrame).one()
+        assert (job.status, job.progress_percent, job.total_frames, job.sampled_frames) == (
+            "completed", 100, 1, 1,
+        )
+        assert (job.positive_frames, job.detection_count) == (1, 1)
+        assert json.loads(job.result_image_ids) == [image.id]
+        assert (image.format, image.width, image.height, image.detect_status) == (
+            "JPEG", 48, 32, "detected",
+        )
+        assert json.loads(image.meta_raw)["media_type"] == "image"
+        assert (public / image.storage_path).is_file()
+        assert detection.review_status == "pending"
+        assert (frame.frame_index, frame.timestamp_ms) == (0, 0)
+        assert db.get(Task, 1).image_count == 1
+        assert not video_inspection.annotated_video_path(job).exists()
+
+
+def test_same_video_processing_publishes_independent_results_to_shared_modules(tmp_path, monkeypatch):
+    private, _public = configure(monkeypatch, tmp_path)
+    Session = make_session(); first_id = seed_job(Session, private)
+    (private / "repeat.avi").write_bytes((private / "flight.avi").read_bytes())
+    with Session() as db:
+        first = db.get(VideoInspectionJob, first_id)
+        db.add(VideoInspectionJob(
+            id=3, task_id=first.task_id, uploader_id=first.uploader_id,
+            filename="repeat.avi", storage_path="repeat.avi", video_format="AVI",
+            size_bytes=first.size_bytes, checksum=first.checksum, status="queued",
+            progress_percent=0, sample_interval_seconds=1.0,
+        ))
+        db.commit()
+
+    calls = {"count": 0}
+
+    def varying_detection(_path, **_kwargs):
+        # 各帧病害位置错开，避免被帧间去重判定为同一画面
+        calls["count"] += 1
+        x = 0.05 + (calls["count"] % 3) * 0.2
+        return [{"cls": "surface_damage", "conf": 0.91, "bbox": [x, 0.2, 0.3, 0.2]}]
+
+    for job_id in (first_id, 3):
+        video_inspection.process_video_job(
+            job_id, session_factory=Session, detector=varying_detection,
+        )
+
+    with Session() as db:
+        first = db.get(VideoInspectionJob, first_id)
+        second = db.get(VideoInspectionJob, 3)
+        images = db.query(Image).order_by(Image.id).all()
+        detections = db.query(Detection).order_by(Detection.id).all()
+        frames = db.query(VideoJobFrame).order_by(VideoJobFrame.id).all()
+        assert (first.status, second.status) == ("completed", "completed")
+        assert first.checksum == second.checksum
+        assert len(images) == len(detections) == 6
+        assert {image.task_id for image in images} == {1}
+        assert all(image.detect_status == "detected" for image in images)
+        assert all(detection.task_id == 1 and detection.review_status == "pending"
+                   for detection in detections)
+        assert {row.job_id for row in frames} == {first_id, 3}
+        first_ids = set(json.loads(first.result_image_ids))
+        second_ids = set(json.loads(second.result_image_ids))
+        assert first_ids.isdisjoint(second_ids)
+        assert first_ids | second_ids == {image.id for image in images}
+        assert db.get(Task, 1).image_count == 6
 
 
 def test_process_video_completes_truthfully_when_no_disease_is_detected(tmp_path, monkeypatch):
@@ -107,6 +206,68 @@ def test_process_video_completes_truthfully_when_no_disease_is_detected(tmp_path
         assert job.positive_frames == 0
         assert job.detection_count == 0
         assert db.query(Image).count() == 0
+
+
+def test_default_video_detector_sends_ordered_batches_without_temporary_files(tmp_path, monkeypatch):
+    private, _public = configure(monkeypatch, tmp_path)
+    Session = make_session(); job_id = seed_job(Session, private)
+    received = []
+    clients = []
+    lifecycle = []
+    class FakeConnection:
+        def __enter__(self):
+            lifecycle.append("opened")
+            return self
+        def __exit__(self, *_args):
+            lifecycle.append("closed")
+    connection = FakeConnection()
+    monkeypatch.setattr(video_inspection.ai_client, "video_client", lambda: connection)
+
+    def detect_batch(frames, **kwargs):
+        received.append(frames)
+        clients.append(kwargs["client"])
+        return [[] for _ in frames]
+    monkeypatch.setattr(video_inspection.ai_client, "detect_jpegs", detect_batch)
+    monkeypatch.setattr(video_inspection.tempfile, "NamedTemporaryFile",
+                        lambda **_k: (_ for _ in ()).throw(AssertionError("temporary JPEG created")))
+
+    video_inspection.process_video_job(job_id, session_factory=Session)
+
+    assert [len(batch) for batch in received] == [4, 2]
+    assert clients == [connection, connection]
+    assert lifecycle == ["opened", "closed"]
+    assert all(item.startswith(b"\xff\xd8") for batch in received for item in batch)
+    with Session() as db:
+        assert db.get(VideoInspectionJob, job_id).status == "completed"
+
+
+def test_batched_detections_keep_original_frame_order_for_keyframes(tmp_path, monkeypatch):
+    private, _public = configure(monkeypatch, tmp_path)
+    Session = make_session(); job_id = seed_job(Session, private)
+    calls = 0
+    def detect_batch(frames, **_kwargs):
+        nonlocal calls
+        start = calls
+        calls += len(frames)
+        results = []
+        for index in range(len(frames)):
+            global_index = start + index
+            if global_index in {0, 4}:
+                # 两帧阳性病害位置不同，避免被帧间去重判定为同一画面
+                x = 0.1 if global_index == 0 else 0.6
+                results.append([{"cls": "surface_damage", "conf": 0.91, "bbox": [x, 0.2, 0.3, 0.2]}])
+            else:
+                results.append([])
+        return results
+    monkeypatch.setattr(video_inspection.ai_client, "detect_jpegs", detect_batch)
+
+    video_inspection.process_video_job(job_id, session_factory=Session)
+
+    with Session() as db:
+        job = db.get(VideoInspectionJob, job_id)
+        assert job.status == "completed"
+        assert (job.sampled_frames, job.positive_frames, job.detection_count) == (3, 2, 2)
+        assert [row.frame_index for row in db.query(VideoJobFrame).order_by(VideoJobFrame.frame_index)] == [0, 4]
 
 
 def test_model_failure_marks_job_failed_but_keeps_prior_positive_frame(tmp_path, monkeypatch):
@@ -128,6 +289,7 @@ def test_model_failure_marks_job_failed_but_keeps_prior_positive_frame(tmp_path,
         assert "model offline" in job.error_message
         assert db.query(Image).count() == 1
         assert db.query(VideoJobFrame).count() == 1
+        assert not video_inspection.annotated_video_path(job).exists()
 
 
 def test_corrupt_video_fails_without_creating_images(tmp_path, monkeypatch):

@@ -14,7 +14,9 @@ class ModelVersion(Base, IdMixin, TimeMixin):
     name: Mapped[str] = mapped_column(String(60), nullable=False)
     version: Mapped[str] = mapped_column(String(20), nullable=False)
     file_path: Mapped[str | None] = mapped_column(String(255))
+    artifact_sha256: Mapped[str | None] = mapped_column(String(64), unique=True, index=True)
     classes: Mapped[str | None] = mapped_column(Text)   # JSON 类别列表
+    long_tail_classes: Mapped[str | None] = mapped_column(Text)  # JSON 长尾类别数组
     input_size: Mapped[int] = mapped_column(Integer, default=640, server_default="640")
     metrics: Mapped[str | None] = mapped_column(Text)   # JSON {map,precision,recall}
     is_active: Mapped[bool] = mapped_column(Integer, default=0, server_default="0")  # type: ignore[assignment]
@@ -24,6 +26,7 @@ class ModelVersion(Base, IdMixin, TimeMixin):
         return {
             "id": self.id, "name": self.name, "version": self.version,
             "file_path": self.file_path,
+            "artifact_sha256": self.artifact_sha256,
             "classes": json.loads(self.classes) if self.classes else None,
             "input_size": self.input_size,
             "metrics": json.loads(self.metrics) if self.metrics else None,

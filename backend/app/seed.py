@@ -12,18 +12,14 @@ from app.core.config import get_settings
 from app.core.demo_accounts import DEMO_ACCOUNTS
 from app.models import ModelVersion, SysParam, User
 from app.services.audit import write_audit
+from app.services.params import default_params
 
 settings = get_settings()
 
 DEFAULT_ADMIN = {"username": "admin", "password": "Admin@uav123"}
 
-DEFAULT_PARAMS = {
-    "conf_threshold": ("0.35", "AI 检测置信度阈值"),
-    "iou_threshold": ("0.45", "NMS 交并比阈值"),
-    "image_max_mb": (str(settings.image_max_mb), "单张影像上传上限(MB)"),
-    "log_retention_months": ("6", "操作日志保留月数"),
-    "level_review_required": ("3", "该等级及以上必须人工复核"),
-}
+# 键、默认值与说明统一来自 services/params.py，避免两处维护
+DEFAULT_PARAMS = default_params()
 
 
 def seed_demo_accounts(db: Session, accounts: dict = DEMO_ACCOUNTS,
@@ -49,9 +45,15 @@ def seed_demo_accounts(db: Session, accounts: dict = DEMO_ACCOUNTS,
 def seed(db: Session) -> None:
     # 1) 唯一管理员
     if db.scalar(select(User).limit(1)) is None:
+        password = settings.bootstrap_admin_password.strip()
+        if settings.app_env.strip().lower() == "prod":
+            if len(password) < 16 or not any(c.isalpha() for c in password) or not any(c.isdigit() for c in password):
+                raise RuntimeError("空库生产启动必须设置至少 16 位且含字母和数字的 BOOTSTRAP_ADMIN_PASSWORD")
+        else:
+            password = password or DEFAULT_ADMIN["password"]
         admin = User(
             username=DEFAULT_ADMIN["username"],
-            password_hash=hash_password(DEFAULT_ADMIN["password"]),
+            password_hash=hash_password(password),
             real_name="系统管理员",
             role="admin",
             status="active",

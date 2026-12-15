@@ -21,6 +21,8 @@ class Detection(Base, IdMixin, TimeMixin):
     model_version_id: Mapped[int | None] = mapped_column(
         BIGINT, ForeignKey("model_versions.id", ondelete="SET NULL")
     )
+    source_model_id: Mapped[str | None] = mapped_column(String(80), index=True)
+    source_model_sha256: Mapped[str | None] = mapped_column(String(64))
     category: Mapped[str | None] = mapped_column(String(2))      # A/B/C
     cls: Mapped[str] = mapped_column(String(30), nullable=False, index=True)
     conf: Mapped[float | None] = mapped_column(DECIMAL(5, 4))
@@ -46,20 +48,24 @@ class Detection(Base, IdMixin, TimeMixin):
     def snapshot(self) -> dict:
         return {
             "cls": self.cls, "category": self.category,
+            "source_model_id": self.source_model_id,
+            "source_model_sha256": self.source_model_sha256,
             "conf": float(self.conf) if self.conf is not None else None,
             "level": self.level, "review_status": self.review_status,
-            "bbox": [self.bbox_x and float(self.bbox_x), self.bbox_y and float(self.bbox_y),
-                     self.bbox_w and float(self.bbox_w), self.bbox_h and float(self.bbox_h)],
+            "bbox": [float(value) if value is not None else None
+                     for value in (self.bbox_x, self.bbox_y, self.bbox_w, self.bbox_h)],
         }
 
     def to_dict(self, image: "object | None" = None) -> dict:
         from app.models.task import Image  # 局部导入避免循环
-        from app.core.constants import CATEGORIES
+        from app.core.constants import category_name
         img = image if isinstance(image, Image) else None
-        cls_name = next((item["name"] for item in CATEGORIES.values() if item["cls"] == self.cls), self.cls)
+        cls_name = category_name(self.cls)
         return {
             "id": self.id, "image_id": self.image_id, "task_id": self.task_id,
-            "model_version_id": self.model_version_id, "category": self.category,
+            "model_version_id": self.model_version_id,
+            "source_model_sha256": self.source_model_sha256,
+            "source_model_id": self.source_model_id, "category": self.category,
             "cls": self.cls, "cls_name": cls_name,
             "conf": float(self.conf) if self.conf is not None else None,
             "bbox": [float(self.bbox_x or 0), float(self.bbox_y or 0),
@@ -85,7 +91,7 @@ class Assessment(Base, IdMixin, TimeMixin):
     cause_analysis: Mapped[str | None] = mapped_column(Text)
     suggestion: Mapped[str | None] = mapped_column(Text)
     est_cost: Mapped[float | None] = mapped_column(DECIMAL(10, 2))
-    source: Mapped[str] = mapped_column(String(10), default="auto", server_default="auto")
+    source: Mapped[str] = mapped_column(String(20), default="auto", server_default="auto")
     assessor_id: Mapped[int | None] = mapped_column(
         BIGINT, ForeignKey("users.id", ondelete="SET NULL")
     )

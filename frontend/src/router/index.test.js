@@ -14,4 +14,16 @@ describe('authenticated route hydration', () => {
     expect(auth.loadMe).toHaveBeenCalledOnce()
     expect(auth.perms).toContain('base:write')
   })
+
+  it('refreshes current role before each protected navigation', async () => {
+    auth.perms = ['user:manage']
+    auth.role = 'admin'
+    auth.loadMe.mockImplementation(async () => {
+      auth.role = 'viewer'
+      auth.perms = []
+    })
+    const result = await authorizeRoute({ meta: { roles: ['admin'] } }, auth)
+    expect(auth.loadMe).toHaveBeenCalledOnce()
+    expect(result).toEqual({ name: '403' })
+  })
 })

@@ -59,29 +59,6 @@ function Get-PortPids {
 # ------------------------------------------------------------
 #  结束占用指定端口的进程（含子进程树）
 # ------------------------------------------------------------
-function Stop-PortListener {
-    param([int]$Port)
-
-    $pids = Get-PortPids -Port $Port
-    if ($pids.Count -eq 0) {
-        Write-Host ("  端口 {0} 空闲，无需处理" -f $Port) -ForegroundColor Gray
-        return
-    }
-
-    foreach ($procId in $pids) {
-        $proc = Get-Process -Id $procId -ErrorAction SilentlyContinue
-        $name = if ($proc) { $proc.ProcessName } else { '(unknown)' }
-
-        Write-Host ("  结束占用端口 {0} 的进程：PID {1} ({2})" -f $Port, $procId, $name) -ForegroundColor Yellow
-
-        # /T 同时终止子进程树（vite 的 esbuild、uvicorn --reload 的子进程）
-        & taskkill.exe /PID $procId /T /F | Out-Null
-        if ($LASTEXITCODE -ne 0) {
-            Write-Host ("  [警告] 结束 PID {0} 失败：权限不足或进程已退出" -f $procId) -ForegroundColor DarkYellow
-        }
-    }
-}
-
 # ------------------------------------------------------------
 #  等待端口进入 LISTENING 状态
 # ------------------------------------------------------------
@@ -116,7 +93,12 @@ function Start-ServiceWindow {
 
     # 用 cmd 的 title 命令设置窗口标题；用 & 而非 &&，避免 title 失败影响主命令
     $arg = 'title ' + $Title + ' & ' + $Command
-    Start-Process -FilePath 'cmd.exe' -WorkingDirectory $WorkDir -ArgumentList '/k', $arg | Out-Null
+    $proc = Start-Process -FilePath 'cmd.exe' -WorkingDirectory $WorkDir -ArgumentList '/k', $arg -PassThru
+    $script:startedProcesses += @{
+        pid = $proc.Id
+        name = 'cmd'
+        started_at = $proc.StartTime.ToUniversalTime().ToString('o')
+    }
     Write-Host ("  已启动：{0}" -f $Title) -ForegroundColor Green
 }
 
@@ -127,11 +109,15 @@ Write-Host ' UAV-ITS v2  一键启动' -ForegroundColor Cyan
 Write-Host ' 后端 :9000 / AI 服务 :8000 / 前端 :5173' -ForegroundColor Cyan
 Write-Host '================================================================' -ForegroundColor Cyan
 
-# ---------- 1/5 释放端口 ----------
-Write-Section '1/5 释放端口 9000 / 8000 / 5173'
-Stop-PortListener -Port 9000
-Stop-PortListener -Port 8000
-Stop-PortListener -Port 5173
+# ---------- 1/5 检查端口 ----------
+Write-Section '1/5 检查端口 9000 / 8000 / 5173'
+$startedProcesses = @()
+foreach ($servicePort in @(9000, 8000, 5173)) {
+    if (@(Get-PortPids -Port $servicePort).Count -gt 0) {
+        Write-Host ("  [错误] 端口 {0} 已被占用；请先停止原服务。" -f $servicePort) -ForegroundColor Red
+        exit 1
+    }
+}
 
 # ---------- 2/5 MySQL ----------
 Write-Section '2/5 检查 MySQL 服务'
@@ -187,10 +173,12 @@ else {
 # ---------- 4/5 启动后端与 AI 服务 ----------
 Write-Section '4/5 启动后端与 AI 服务'
 Start-ServiceWindow -Title 'UAV-ITS Backend :9000' -WorkDir $backend `
-    -Command '.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 9000'
+    -Command '.venv\Scripts\python.exe -m alembic upgrade head && .venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 9000'
 
 $aiPy = 'python'
-if (Test-Path (Join-Path $aisvc '.venv\Scripts\python.exe')) {
+if (Test-Path (Join-Path $root '.training-venv\Scripts\python.exe')) {
+    $aiPy = '..\.training-venv\Scripts\python.exe'
+} elseif (Test-Path (Join-Path $aisvc '.venv\Scripts\python.exe')) {
     $aiPy = '.venv\Scripts\python.exe'
 }
 Start-ServiceWindow -Title 'UAV-ITS AI-Service :8000' -WorkDir $aisvc `
@@ -223,6 +211,10 @@ Start-ServiceWindow -Title 'UAV-ITS Frontend :5173' -WorkDir $frontend -Command 
 
 Write-Host '  等待前端就绪 ...'
 Wait-Port -Port 5173 -MaxSeconds 30 | Out-Null
+
+$runDir = Join-Path $root '.run'
+New-Item -ItemType Directory -Path $runDir -Force | Out-Null
+$startedProcesses | ConvertTo-Json -Depth 3 | Set-Content -LiteralPath (Join-Path $runDir 'pids.json') -Encoding UTF8
 
 Write-Host ''
 Write-Host '================================================================' -ForegroundColor Cyan

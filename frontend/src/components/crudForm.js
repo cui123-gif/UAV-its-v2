@@ -12,6 +12,12 @@ export function prepareCrudPayload(form, fields) {
         if (!Number.isFinite(number)) return { error: `${field.label}必须是数字` }
         data[field.prop] = number
       }
+    } else if (field.type === 'json' && typeof value === 'string') {
+      try {
+        data[field.prop] = value.trim() ? JSON.parse(value) : null
+      } catch {
+        return { error: `${field.label}必须是有效的 JSON` }
+      }
     } else if (value !== undefined) data[field.prop] = typeof value === 'string' ? value.trim() : value
   }
   return { data }

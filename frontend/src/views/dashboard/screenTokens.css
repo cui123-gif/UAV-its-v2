@@ -1,0 +1,60 @@
+/* HUD 风格令牌表 — 21:9 超宽 4K 深色科技风大屏风格基准 */
+/* 令牌值与现有 viewerScreen.css 对齐，保证增量改造视觉不变 */
+
+:root {
+  /* === 配色 === */
+  --hud-cyan: #5ce5fe;
+  --hud-cyan-bright: #00e5ff;
+  --hud-blue: #2f8bff;
+  --hud-success: #35f0d0;
+  --hud-warning: #ffb020;
+  --hud-danger: #ff4d5e;
+  --hud-bg-deep: #03080f;
+  --hud-bg-light: #061225;
+
+  /* === 文字色阶 === */
+  --hud-text: #edf7ff;
+  --hud-text-bright: #f2f8ff;
+  --hud-text-muted: #91a8c0;
+  --hud-text-dim: #7fa8c9;
+
+  /* === 面板色 === */
+  --hud-panel: #091a2d;
+  --hud-panel-border: #28527b;
+  --hud-panel-border-light: #3b658b;
+  --hud-line: #22364b;
+  --hud-line-soft: #29486a;
+
+  /* === 字体族 === */
+  --hud-font-cn: 'Source Han Sans CN', 'Noto Sans CJK SC', 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif;
+  --hud-font-num: 'DIN Alternate', 'DIN', 'Roboto Mono', 'Consolas', 'SFMono-Regular', ui-monospace, monospace;
+
+  /* === 间距阶 === */
+  --hud-space-1: 4px;
+  --hud-space-2: 8px;
+  --hud-space-3: 12px;
+  --hud-space-4: 16px;
+  --hud-space-6: 24px;
+  --hud-space-8: 32px;
+
+  /* === 圆角阶 === */
+  --hud-radius-1: 2px;
+  --hud-radius-2: 4px;
+  --hud-radius-3: 8px;
+  --hud-radius-4: 12px;
+
+  /* === 阴影阶 === */
+  --hud-shadow-inset: inset 0 -1px rgba(105, 206, 255, 0.27);
+  --hud-shadow-out: 0 4px 26px rgba(15, 105, 176, 0.28);
+  --hud-shadow-panel: 0 0 32px rgba(17, 88, 153, 0.22);
+
+  /* === 发光强度 === */
+  --hud-glow-border: 0 0 12px rgba(92, 229, 254, 0.35);
+  --hud-glow-text: 0 0 24px rgba(37, 165, 226, 0.38);
+  --hud-glow-cyan: 0 0 8px rgba(92, 229, 254, 0.55);
+
+  /* === 动效时长 === */
+  --hud-duration-fast: 180ms;
+  --hud-duration-mid: 720ms;
+  --hud-duration-slow: 2.8s;
+}
