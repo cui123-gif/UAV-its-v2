@@ -1,19 +1,21 @@
-# 模型权重目录（.onnx 文件不入库）
+# 模型权重目录
 
-## 放权重
+## 当前权重（已入库）
 
-当前默认使用经校验的开源道路病害 YOLO11n 模型。首次在本地或部署前执行：
+`road_damage_4cls_yolov8s_896.onnx` —— 本地训练的 YOLOv8s + P2 小目标检测头，896 输入，4 类（纵向裂缝/横向裂缝/网裂/坑槽），42 MB。
 
-```bat
-ai-service\.venv\Scripts\python.exe ai-service\download_model.py
-```
-
-脚本校验固定的 SHA-256，保存为 `uav_its.onnx`，该文件不入库。自有模型必须符合 YOLO11 的 `4+类别数` 输出格式，且需通过 `MODEL_PATH` 与 `CLASSES_JSON` 配置类别顺序。
+它已提交到本仓库，clone 后无需任何下载即可推理；`ai-service/app.py` 的默认 `MODEL_PATH` 就是它。要换成别的权重时用环境变量覆盖：
 
 ```bat
 set MODEL_PATH=E:\your\model.onnx
 uvicorn app:app --host 0.0.0.0 --port 8000
 ```
+
+`.gitignore` 里 `*.onnx` 默认不入库，仅白名单放行这一份 4 类模型（见 `!weights/road_damage_4cls_yolov8s_896.onnx`）。
+
+## 开源兜底模型（可选，非默认）
+
+`download_model.py` 会下载经 SHA-256 校验的 MIT 道路病害模型到 `uav_its.onnx`。它**不是**默认权重，只有显式设置 `MODEL_PATH=weights/uav_its.onnx` 时才会用到，且需符合 YOLO 的 `4+类别数` 输出格式。
 
 ## 类别对齐
 
