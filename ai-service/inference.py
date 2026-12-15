@@ -190,7 +190,8 @@ def crack_orientation(frame: np.ndarray, xyxy, min_votes: int = 2) -> str | None
     if lines is None:
         return None
     vertical = horizontal = 0
-    for line in lines[:, 0]:
+    # OpenCV 4.x 返回 (N,1,4)，5.x 返回 (N,4)，统一成 (N,4) 后再遍历
+    for line in np.asarray(lines).reshape(-1, 4):
         dx = abs(int(line[2]) - int(line[0]))
         dy = abs(int(line[3]) - int(line[1]))
         if max(dx, dy) < 4:

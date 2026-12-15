@@ -251,7 +251,9 @@ backend/.venv/Scripts/python.exe backend/scripts/reset_demo.py --accounts
 
 ## 六、AI 服务说明（无模拟）
 
-- 执行 `ai-service\.venv\Scripts\python.exe ai-service\download_model.py`，从固定版本下载经 SHA-256 校验的 MIT 道路病害模型到 `weights/uav_its.onnx`；来源与适用边界见 [模型来源说明](docs/model-attribution.md)。
+- **仓库已内置自训练 4 类模型**：`weights/road_damage_4cls_yolov8s_896.onnx`（YOLOv8s + P2 小目标头，896 输入，42 MB），clone 后无需额外下载即可推理；`ai-service/app.py` 的默认 `MODEL_PATH` 就指向它。
+- `download_model.py` 下载的是早期开源兜底模型 `weights/uav_its.onnx`（MIT，SHA-256 校验），仅在显式用 `MODEL_PATH` 指定时才生效，不再作为默认权重；来源与适用边界见 [模型来源说明](docs/model-attribution.md)。
+- 自训练权重依赖切块推理（`TILE_SCALE=0.75`）、植被过滤与裂缝方向/共线后处理来达到当前效果，单独拿 onnx 文件自行解码不会有同等召回。
 - **无权重时 `/detect` 返回 503**，正文提示"模型未加载"，前端显示同样文案。**不会随机生成任何检测框。**
 - 后端通过 `httpx` 调用，503 原样透传给前端，不会降级为假数据。
 - `/health` 返回 `model_loaded` 与 `load_error`，便于排错。
@@ -263,7 +265,7 @@ backend/.venv/Scripts/python.exe backend/scripts/reset_demo.py --accounts
 - 上传接口立即返回异步任务；前端每 2 秒轮询进度。后端单工作线程逐帧调用现有视觉模型，只有检出病害的关键帧才写入 `images`、`detections` 与视频帧关联表。
 - 原始视频只保存在 `backend/private_uploads/`，没有公开 URL。重复视频按“任务 + SHA-256”返回 409，失败任务可显式重试；进程重启会把中断任务恢复到可重试状态。
 - Docker 部署使用独立的 `uav_private_videos` 卷持久化原始视频；nginx 接收上限为 1100 MB，前端上传超时为 30 分钟，以覆盖 1024 MB 业务上限及 multipart 开销。
-- 当前没有 `weights/uav_its.onnx` 时，任务必须如实失败并显示模型未加载，绝不生成假检测框。可运行 `backend\.venv\Scripts\python.exe backend\scripts\smoke_video_model.py` 用上游公开样例验证本地上传和结果落库；脚本会创建一条明确标为“模型联调”的任务记录。
+- 当前没有可用权重（默认 `weights/road_damage_4cls_yolov8s_896.onnx`）时，任务必须如实失败并显示模型未加载，绝不生成假检测框。可运行 `backend\.venv\Scripts\python.exe backend\scripts\smoke_video_model.py` 用上游公开样例验证本地上传和结果落库；脚本会创建一条明确标为“模型联调”的任务记录。
 - 2026-11-04 本机联调：公开样例生成的 2 秒 MP4 已完成真实上传、4 帧采样、4 个阳性关键帧和 7 条坑槽检测记录（任务 #1、视频任务 #1）。这仅证明链路可用；用户自己的无人机录像是否检出，取决于画面、采样间隔和模型适配度。
 
 ### 6.2 “小路”企业 AI 助手
