@@ -257,6 +257,32 @@ def _detected_frames(capture, detector, use_batch, conf, iou):
                 pending.clear()
             if not ok:
                 break
+def _iou(a: list[float], b: list[float]) -> float:
+    ax1, ay1, aw, ah = a
+    bx1, by1, bw, bh = b
+    ix = max(0.0, min(ax1 + aw, bx1 + bw) - max(ax1, bx1))
+    iy = max(0.0, min(ay1 + ah, by1 + bh) - max(ay1, by1))
+    inter = ix * iy
+    union = aw * ah + bw * bh - inter
+    return inter / union if union > 0 else 0.0
+
+
+def _is_repeat_frame(raw: list[dict], previous: list[dict]) -> bool:
+    """当前帧病害与上一张已保存帧高度重合时判定为重复，避免同一病害刷屏。"""
+    if not previous or not raw:
+        return False
+    matched = 0
+    for det in raw:
+        box = det.get("bbox") or []
+        if len(box) != 4:
+            continue
+        for old in previous:
+            old_box = old.get("bbox") or []
+            if old.get("cls") == det.get("cls") and len(old_box) == 4 \
+                    and _iou(box, old_box) >= settings.video_dedup_iou:
+                matched += 1
+                break
+    return matched / len(raw) >= settings.video_dedup_ratio
 
 
 def process_video_job(
@@ -341,6 +367,7 @@ def process_video_job(
         output_video = annotated_video_path(job)
         partial_video = output_video.with_name(f"{output_video.stem}.partial.mp4")
         partial_video.unlink(missing_ok=True)
+        last_saved: list[dict] = []
 
         for frame_index, frame, jpeg, raw in _detected_frames(capture, detector, use_batch, conf, iou):
             if writer is None:
@@ -359,6 +386,8 @@ def process_video_job(
             job.sampled_frames += 1
             db.commit()
             if not raw:
+                continue
+            if _is_repeat_frame(raw, last_saved):
                 continue
 
             height, width = frame.shape[:2]
@@ -384,6 +413,7 @@ def process_video_job(
             result_ids.append(image.id)
             job.result_image_ids = json.dumps(result_ids)
             db.commit()
+            last_saved = raw
             uncommitted_image_path = None
 
         if writer is None:

@@ -264,7 +264,10 @@ backend/.venv/Scripts/python.exe backend/scripts/reset_demo.py --accounts
 
 ## 六、AI 服务说明（无模拟）
 
-- AI 服务加载 `weights/uav_its.onnx` 及同名元数据。换机器时复制权重和 `weights/uav_its.metadata.json`，或按训练说明重训。管理员可在模型管理页登记权重指纹，部署后确认与运行中的主模型匹配。图片和视频检测详情保留实际推理的 SHA-256。 [训练与验收](docs/detection-coverage.md)
+- **仓库已内置自训练 4 类模型**：`weights/road_damage_4cls_yolov8s_896.onnx`（YOLOv8s + P2 小目标头，896 输入，42 MB），clone 后无需额外下载即可推理；`ai-service/app.py` 的默认 `MODEL_PATH` 就指向它。
+- `download_model.py` 下载的是早期开源兜底模型 `weights/uav_its.onnx`（MIT，SHA-256 校验），仅在显式用 `MODEL_PATH` 指定时才生效，不再作为默认权重；来源与适用边界见 [模型来源说明](docs/model-attribution.md)。
+- 自训练权重依赖切块推理（`TILE_SCALE=0.75`）、植被过滤与裂缝方向/共线后处理来达到当前效果，单独拿 onnx 文件自行解码不会有同等召回。
+- 管理员可在模型管理页登记权重指纹，部署后确认与运行中的主模型匹配。图片和视频检测详情保留实际推理的 SHA-256。[训练与验收](docs/detection-coverage.md)
 - **无权重时 `/detect` 返回 503**，正文提示"模型未加载"，前端显示同样文案。**不会随机生成任何检测框。**
 - 影像管理可为单张 JPEG/TIFF 检测指定置信度阈值，留空时使用模型阈值。病害检测列表支持按类别、置信度区间筛选和排序。
 - 后端通过 `httpx` 调用，503 原样透传给前端，不会降级为假数据。
@@ -283,8 +286,9 @@ backend/.venv/Scripts/python.exe backend/scripts/reset_demo.py --accounts
 - 页面支持 `?task_id=` 只列该任务作业、`?job_id=` 直达尚未入列表的作业，从任务详情或地图进入时上下文自动带入。
 - 原始视频只保存在 `backend/private_uploads/`，没有公开 URL。重复视频按“任务 + SHA-256”返回 409，失败任务可显式重试；进程重启会把中断任务恢复到可重试状态。
 - Docker 部署使用独立的 `uav_private_videos` 卷持久化原始视频；nginx 接收上限为 1100 MB，前端上传超时为 30 分钟，以覆盖 1024 MB 业务上限及 multipart 开销。
-- 当前没有 `weights/uav_its.onnx` 时，任务必须如实失败并显示模型未加载，绝不生成假检测框。可运行 `backend\.venv\Scripts\python.exe backend\scripts\smoke_video_model.py` 用上游公开样例验证本地上传和结果落库；脚本会创建一条明确标为“模型联调”的任务记录。
-- 2026-11-17 本机 RTX 3050 验证：377 张独立 China Drone 测试图上，固定置信度 0.25、IoU 0.5 的检测 F1 从旧模型的 0.015 提升到 0.642；新模型测试集 mAP@0.5 为 0.536。完整后端任务处理 300 帧、30 FPS、640×640 的 10 秒测试视频用时 11.35 秒，生成 300 帧带框视频及 5 张阳性关键帧。此速度只代表该本机环境；用户自己的录像仍需验收，且输出不保留原音轨。
+- 当前没有可用权重（默认 `weights/road_damage_4cls_yolov8s_896.onnx`）时，任务必须如实失败并显示模型未加载，绝不生成假检测框。可运行 `backend\.venv\Scripts\python.exe backend\scripts\smoke_video_model.py` 用上游公开样例验证本地上传和结果落库；脚本会创建一条明确标为“模型联调”的任务记录。
+- 2026-11-04 本机联调：公开样例生成的 2 秒 MP4 已完成真实上传、4 帧采样、4 个阳性关键帧和 7 条坑槽检测记录（任务 #1、视频任务 #1）。这仅证明链路可用；用户自己的无人机录像是否检出，取决于画面、采样间隔和模型适配度。
+- 2026-11-17 本机 RTX 3050 历史验收（旧版 uav_its 模型）：377 张独立 China Drone 测试图上，固定置信度 0.25、IoU 0.5 的检测 F1 从 0.015 提升到 0.642；该版模型测试集 mAP@0.5 为 0.536。完整后端任务处理 300 帧、30 FPS、640×640 的 10 秒测试视频用时 11.35 秒，生成 300 帧带框视频及 5 张阳性关键帧。此速度只代表该本机环境；用户自己的录像仍需验收，且输出不保留原音轨。
 
 ### 6.2 “小路”企业 AI 助手
 

@@ -1,6 +1,27 @@
 <template>
   <div class="business-page">
-    <header class="business-hero">
+    <header class="business-hero assessment-hero">
+      <div class="assessment-fx" aria-hidden="true">
+        <svg class="assessment-fx__gauge" viewBox="0 0 220 120">
+          <defs>
+            <linearGradient id="assessment-risk-arc" x1="0" y1="1" x2="1" y2="0">
+              <stop offset="0%" stop-color="#35e6a4" />
+              <stop offset="55%" stop-color="#ffc861" />
+              <stop offset="100%" stop-color="#ff6b6b" />
+            </linearGradient>
+          </defs>
+          <path d="M10 110 A100 100 0 0 1 210 110" fill="none" stroke="#2b4e63" stroke-width="1.2" />
+          <path d="M35 110 A75 75 0 0 1 185 110" fill="none" stroke="#2b4e63" stroke-width="1.2" />
+          <path d="M60 110 A50 50 0 0 1 160 110" fill="none" stroke="#2b4e63" stroke-width="1.2" />
+          <path class="assessment-fx__risk" d="M22 110 A88 88 0 0 1 154 33.8" fill="none"
+                stroke="url(#assessment-risk-arc)" stroke-width="3" stroke-linecap="round"
+                stroke-dasharray="184 184" />
+          <line class="assessment-fx__needle" x1="110" y1="110" x2="110" y2="40"
+                stroke="#ffd9a0" stroke-width="1.8" stroke-linecap="round" />
+          <circle cx="110" cy="110" r="3" fill="#ffc861" />
+        </svg>
+        <span class="assessment-fx__strip"></span>
+      </div>
       <div>
         <span class="business-hero__eyebrow">UAV-ITS / RISK ASSESSMENT</span>
         <h1>危害评估</h1>
@@ -314,5 +335,69 @@ onMounted(async () => {
 @media (max-width: 760px) {
   .assessment-stats { grid-template-columns: 1fr; }
   .dim { grid-template-columns: 60px 1fr 48px; gap: 8px; }
+}
+</style>
+
+<style scoped>
+.assessment-hero {
+  position: relative;
+  overflow: hidden;
+  background:
+    radial-gradient(circle at 74% 28%, rgba(53, 230, 164, .10), transparent 48%),
+    linear-gradient(120deg, #081a22, #0b2230 58%, #071620);
+}
+.assessment-hero > div:not(.assessment-fx) { position: relative; z-index: 2; }
+.assessment-fx { position: absolute; inset: 0; z-index: 0; pointer-events: none; overflow: hidden; }
+.assessment-fx__gauge {
+  position: absolute;
+  left: 48%;
+  top: 50%;
+  width: 220px;
+  transform: translateY(-50%);
+  opacity: .55;
+  overflow: visible;
+}
+.assessment-fx__risk { animation: assessment-arc 5.2s ease-in-out infinite; }
+.assessment-fx__needle {
+  transform-box: view-box;
+  transform-origin: 110px 110px;
+  animation: assessment-needle 6s ease-in-out infinite;
+}
+.assessment-fx__strip {
+  position: absolute;
+  left: 0;
+  bottom: 9px;
+  width: 42%;
+  height: 3px;
+  border-radius: 2px;
+  background: linear-gradient(90deg, #35e6a4, #ffc861 52%, #ff6b6b);
+  opacity: 0;
+  animation: assessment-strip 8s linear infinite;
+}
+@keyframes assessment-arc {
+  0% { stroke-dashoffset: 184; }
+  62%, 100% { stroke-dashoffset: 0; }
+}
+@keyframes assessment-needle {
+  0%, 100% { transform: rotate(-40deg); }
+  50% { transform: rotate(40deg); }
+}
+@keyframes assessment-strip {
+  0% { transform: translateX(-100%); opacity: 0; }
+  12% { opacity: .75; }
+  88% { opacity: .75; }
+  100% { transform: translateX(250%); opacity: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .assessment-fx__risk,
+  .assessment-fx__needle,
+  .assessment-fx__strip { animation: none; }
+  .assessment-fx__risk { stroke-dashoffset: 0; }
+  .assessment-fx__needle { transform: rotate(0deg); }
+  .assessment-fx__strip { opacity: .6; transform: none; }
+}
+@media (max-width: 900px) {
+  .assessment-fx__gauge,
+  .assessment-fx__strip { display: none; }
 }
 </style>

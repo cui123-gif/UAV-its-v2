@@ -6,7 +6,7 @@ const { auth } = vi.hoisted(() => ({ auth: { role: 'viewer' } }))
 vi.mock('@/stores/auth', () => ({ useAuthStore: () => auth }))
 
 const stubs = {
-  ViewerHome: { template: '<div>巡检态势大屏</div>' },
+  ReportScreen: { template: '<div>巡检态势大屏</div>' },
   RoleCockpit: { props: ['role'], template: '<div>{{ role }} 工作台</div>' },
 }
 

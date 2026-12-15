@@ -21,7 +21,7 @@ class VideoInspectionJob(Base, IdMixin, TimeMixin):
     checksum: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
     status: Mapped[str] = mapped_column(String(20), default="queued", server_default="queued", index=True)
     progress_percent: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
-    sample_interval_seconds: Mapped[float] = mapped_column(DECIMAL(6, 2), default=2.0, server_default="2.0")
+    sample_interval_seconds: Mapped[float] = mapped_column(DECIMAL(6, 2), default=0.5, server_default="0.5")
     total_frames: Mapped[int | None] = mapped_column(Integer)
     sampled_frames: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     positive_frames: Mapped[int] = mapped_column(Integer, default=0, server_default="0")

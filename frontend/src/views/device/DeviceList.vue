@@ -1,6 +1,27 @@
 <template>
   <div class="business-page">
-    <header class="business-hero device-hero" :style="heroStyle">
+    <header class="business-hero device-hero">
+      <div class="device-fx" aria-hidden="true">
+        <svg class="device-fx__swarm" viewBox="0 0 600 140" preserveAspectRatio="xMidYMid meet">
+          <path class="device-fx__links" d="M110 100 L250 54 L380 86 L512 44" />
+          <g class="device-fx__node" style="--d: 0s">
+            <circle class="device-fx__pulse" cx="110" cy="100" r="7" />
+            <circle class="device-fx__dot" cx="110" cy="100" r="3.4" />
+          </g>
+          <g class="device-fx__node" style="--d: .7s">
+            <circle class="device-fx__pulse" cx="250" cy="54" r="7" />
+            <circle class="device-fx__dot" cx="250" cy="54" r="3.4" />
+          </g>
+          <g class="device-fx__node" style="--d: 1.4s">
+            <circle class="device-fx__pulse" cx="380" cy="86" r="7" />
+            <circle class="device-fx__dot" cx="380" cy="86" r="3.4" />
+          </g>
+          <g class="device-fx__node" style="--d: 2.1s">
+            <circle class="device-fx__pulse" cx="512" cy="44" r="7" />
+            <circle class="device-fx__dot" cx="512" cy="44" r="3.4" />
+          </g>
+        </svg>
+      </div>
       <div>
         <span class="business-hero__eyebrow">UAV-ITS / DEVICE FLEET</span>
         <h1>无人机设备管理</h1>
@@ -135,15 +156,6 @@ import { Plus, Refresh } from '@element-plus/icons-vue'
 import { devicesApi } from '@/api/business'
 import { prepareCrudPayload } from '@/components/crudForm'
 import { useAuthStore } from '@/stores/auth'
-import deviceHero from '@/assets/device-hero-drone-v2.jpg'
-
-const heroStyle = {
-  backgroundImage: `linear-gradient(90deg, #06111f 0%, rgba(6, 17, 31, .94) 32%, rgba(6, 17, 31, .5) 58%, rgba(6, 17, 31, .08) 84%), url(${deviceHero})`,
-  backgroundSize: 'auto 100%',
-  backgroundPosition: 'right center',
-  backgroundRepeat: 'no-repeat',
-  minHeight: '148px',
-}
 
 const auth = useAuthStore()
 const rows = ref([])
@@ -399,5 +411,81 @@ onMounted(load)
   .device-status-strip { grid-template-columns: 1fr; }
   .device-toolbar__actions { width: 100%; }
   .device-grid { grid-template-columns: 1fr; }
+}
+</style>
+
+<style scoped>
+/* ---- 设备机队：编队链路 + 信号脉冲 ---- */
+.device-hero {
+  position: relative;
+  overflow: hidden;
+  min-height: 148px;
+  background:
+    radial-gradient(circle at 74% 16%, rgba(53, 214, 255, .16), transparent 46%),
+    radial-gradient(circle at 10% 130%, rgba(43, 122, 255, .14), transparent 55%),
+    linear-gradient(118deg, #061c2b 0%, #082a3d 54%, #04131e 100%);
+}
+.device-hero::after {
+  content: '';
+  position: absolute;
+  left: 4%;
+  right: 3%;
+  bottom: 0;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, rgba(53, 214, 255, .45), transparent);
+}
+.device-hero > div:not(.device-fx) { position: relative; z-index: 2; }
+.device-fx {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+.device-fx__swarm {
+  position: absolute;
+  right: 2%;
+  top: 0;
+  width: 48%;
+  height: 100%;
+  opacity: .85;
+}
+.device-fx__links {
+  fill: none;
+  stroke: rgba(53, 214, 255, .32);
+  stroke-width: 1;
+  stroke-dasharray: 5 6;
+  animation: device-link 7s linear infinite;
+}
+@keyframes device-link { to { stroke-dashoffset: -44; } }
+.device-fx__pulse {
+  fill: none;
+  stroke: rgba(53, 214, 255, .75);
+  stroke-width: 1;
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: device-pulse 3.8s ease-out infinite;
+  animation-delay: var(--d, 0s);
+}
+@keyframes device-pulse {
+  0% { transform: scale(.55); opacity: .95; }
+  100% { transform: scale(3.6); opacity: 0; }
+}
+.device-fx__dot {
+  fill: #6ff0ff;
+  filter: drop-shadow(0 0 5px rgba(53, 214, 255, .85));
+  animation: device-dot 2.4s ease-in-out infinite;
+}
+@keyframes device-dot {
+  0%, 100% { opacity: .6; }
+  50% { opacity: 1; }
+}
+@media (max-width: 1000px) {
+  .device-fx__swarm { width: 60%; right: -6%; opacity: .5; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .device-fx__links,
+  .device-fx__pulse,
+  .device-fx__dot { animation: none; }
 }
 </style>

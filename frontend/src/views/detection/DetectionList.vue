@@ -1,6 +1,13 @@
 <template>
   <div class="business-page detection-list">
-    <header class="business-hero">
+    <header class="business-hero detection-hero">
+      <div class="detection-fx" aria-hidden="true">
+        <span class="detection-fx__box detection-fx__box--a"><b>Ⅱ</b></span>
+        <span class="detection-fx__box detection-fx__box--b"><b>Ⅲ</b></span>
+        <span class="detection-fx__box detection-fx__box--c"><b>Ⅱ</b></span>
+        <span class="detection-fx__beam"></span>
+        <span class="detection-fx__scale"><i></i></span>
+      </div>
       <div>
         <span class="business-hero__eyebrow">UAV-ITS / DETECTION RESULTS</span>
         <h1>病害检测结果</h1>
@@ -510,4 +517,96 @@ defineExpose({ load, filters, level, reviewStatus, focusFrame, clearFilter, buil
 .link-btn{border:0;background:transparent;color:#2bd6ff;font-size:11px;cursor:pointer;padding:0;text-align:left}
 .link-btn.is-video{color:#7ff0d5}
 .source-image,.source-cell .muted{color:#7c9cb0;font-size:10px}
+</style>
+
+<style scoped>
+.detection-hero {
+  position: relative;
+  overflow: hidden;
+  background:
+    radial-gradient(circle at 78% 20%, rgba(255, 138, 92, .14), transparent 45%),
+    linear-gradient(115deg, #0b1a26, #0e2233 55%, #081520);
+}
+.detection-hero > div:not(.detection-fx) { position: relative; z-index: 2; }
+.detection-fx { position: absolute; inset: 0; z-index: 0; pointer-events: none; overflow: hidden; }
+.detection-fx__box {
+  position: absolute;
+  border: 1.5px solid #ff8a5c;
+  border-radius: 2px;
+  opacity: 0;
+  animation: detection-box 8s ease-in-out infinite;
+}
+.detection-fx__box b {
+  position: absolute;
+  top: -1px;
+  left: -1px;
+  padding: 0 4px;
+  font-size: 9px;
+  font-weight: 600;
+  line-height: 12px;
+  font-style: normal;
+  color: #0b1a26;
+  background: #ff8a5c;
+  border-radius: 1px;
+}
+.detection-fx__box--b b { background: #ffc861; }
+.detection-fx__box--a { left: 52%; top: 13%; width: 86px; height: 62px; animation-delay: 0s; }
+.detection-fx__box--b { left: 63%; top: 49%; width: 70px; height: 70px; border-color: #ffc861; animation-delay: 2.6s; }
+.detection-fx__box--c { left: 72%; top: 10%; width: 60px; height: 60px; animation-delay: 1.3s; }
+.detection-fx__beam {
+  position: absolute;
+  top: -40%;
+  left: -30%;
+  width: 18%;
+  height: 180%;
+  background: linear-gradient(90deg, rgba(255, 138, 92, 0), rgba(255, 138, 92, .20), rgba(255, 138, 92, 0));
+  transform: rotate(-18deg);
+  animation: detection-beam 9s linear infinite;
+}
+.detection-fx__scale {
+  position: absolute;
+  left: 5%;
+  bottom: 11px;
+  width: 46%;
+  height: 6px;
+  background: repeating-linear-gradient(90deg, rgba(255, 255, 255, .18) 0 3px, transparent 3px 8px);
+}
+.detection-fx__scale i {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  display: block;
+  background: linear-gradient(90deg, rgba(46, 230, 255, .85), rgba(255, 200, 97, .9), rgba(255, 138, 92, .9));
+  animation: detection-scale 4.6s ease-in-out infinite alternate;
+}
+@keyframes detection-box {
+  0%, 100% { opacity: 0; transform: scale(.94); }
+  12%, 62% { opacity: .75; transform: scale(1); }
+  78% { opacity: 0; transform: scale(1.02); }
+}
+@keyframes detection-beam {
+  0% { transform: translate3d(-40%, 30%, 0) rotate(-18deg); opacity: 0; }
+  15% { opacity: 1; }
+  70% { opacity: 1; }
+  100% { transform: translate3d(680%, -30%, 0) rotate(-18deg); opacity: 0; }
+}
+@keyframes detection-scale {
+  from { width: 46%; opacity: .55; }
+  to { width: 72%; opacity: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .detection-fx__box,
+  .detection-fx__beam,
+  .detection-fx__scale i { animation: none; }
+  .detection-fx__box { opacity: .55; }
+  .detection-fx__beam { opacity: .35; }
+  .detection-fx__scale i { width: 60%; opacity: .8; }
+}
+@media (max-width: 900px) {
+  .detection-fx__box--b,
+  .detection-fx__box--c,
+  .detection-fx__beam { display: none; }
+  .detection-fx__scale { width: 72%; }
+}
 </style>

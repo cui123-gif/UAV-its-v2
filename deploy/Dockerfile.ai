@@ -20,7 +20,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 COPY ai-service/app.py ai-service/inference.py ai-service/external_models.py ./
 
-ENV MODEL_PATH=/app/weights/uav_its.onnx
+ENV MODEL_PATH=/app/weights/road_damage_4cls_yolov8s_896.onnx
 
 RUN mkdir -p /app/weights
 

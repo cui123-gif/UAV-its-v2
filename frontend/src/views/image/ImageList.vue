@@ -1,6 +1,12 @@
 <template>
   <div class="business-page image-page">
     <header class="business-hero image-hero">
+      <div class="image-hero__fx" aria-hidden="true">
+        <span class="image-hero__grid" />
+        <span class="image-hero__scan" />
+        <span class="image-hero__stream"><i v-for="n in 10" :key="n" :style="{ '--n': n }" /></span>
+        <span class="image-hero__frame"><i /><i /><i /><i /></span>
+      </div>
       <div>
         <span class="business-hero__eyebrow">UAV-ITS / IMAGE VAULT</span>
         <h1>影像管理</h1>
@@ -427,26 +433,150 @@ onMounted(async () => {
 .image-page { --tone: #25d9ff; }
 
 .image-hero {
-  min-height: 116px;
+  position: relative;
+  min-height: 132px;
   overflow: hidden;
   background:
-    radial-gradient(circle at 84% 16%, rgba(37, 217, 255, .18), transparent 46%),
-    linear-gradient(118deg, #071d2e 0%, #0a2a41 54%, #05141f 100%);
+    radial-gradient(circle at 86% 10%, rgba(37, 217, 255, .22), transparent 44%),
+    radial-gradient(circle at 8% 130%, rgba(43, 122, 255, .18), transparent 56%),
+    linear-gradient(118deg, #061827 0%, #0a2a41 52%, #04121c 100%);
 }
-.image-hero::before {
+.image-hero::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, rgba(37, 217, 255, .55), transparent);
+}
+.image-hero > .image-hero__fx {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  overflow: hidden;
+}
+.image-hero > div:not(.image-hero__fx) {
+  position: relative;
+  z-index: 2;
+}
+.image-hero h1 { font-size: 26px; text-shadow: 0 0 26px rgba(37, 217, 255, .28); }
+
+/* 双层网格缓慢漂移 */
+.image-hero__grid {
+  position: absolute;
+  inset: -25% -10%;
+  background-image:
+    linear-gradient(rgba(37, 217, 255, .085) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(37, 217, 255, .085) 1px, transparent 1px);
+  background-size: 44px 44px;
+  -webkit-mask-image: linear-gradient(to right, #000 0%, rgba(0, 0, 0, .65) 58%, transparent 88%);
+  mask-image: linear-gradient(to right, #000 0%, rgba(0, 0, 0, .65) 58%, transparent 88%);
+  animation: image-grid-drift 20s linear infinite;
+}
+.image-hero__grid::after {
   content: '';
   position: absolute;
   inset: 0;
   background-image:
-    linear-gradient(rgba(37, 217, 255, .07) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(37, 217, 255, .07) 1px, transparent 1px);
-  background-size: 46px 46px;
-  -webkit-mask-image: linear-gradient(to right, rgba(0, 0, 0, .85), transparent 80%);
-  mask-image: linear-gradient(to right, rgba(0, 0, 0, .85), transparent 80%);
-  pointer-events: none;
+    linear-gradient(rgba(96, 208, 255, .13) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(96, 208, 255, .13) 1px, transparent 1px);
+  background-size: 132px 132px;
+  animation: image-grid-drift 30s linear infinite reverse;
 }
-.image-hero > div { position: relative; z-index: 1; }
-.image-hero h1 { font-size: 26px; }
+@keyframes image-grid-drift {
+  from { transform: translate3d(0, 0, 0); }
+  to { transform: translate3d(44px, 44px, 0); }
+}
+
+/* 影像扫描光带 */
+.image-hero__scan {
+  position: absolute;
+  top: -10%;
+  bottom: -10%;
+  width: 30%;
+  background: linear-gradient(90deg,
+    transparent,
+    rgba(37, 217, 255, .10) 42%,
+    rgba(140, 244, 255, .30) 50%,
+    rgba(37, 217, 255, .10) 58%,
+    transparent);
+  filter: blur(7px);
+  animation: image-scan 7.5s ease-in-out infinite;
+}
+@keyframes image-scan {
+  0% { transform: translateX(-130%); opacity: 0; }
+  10% { opacity: .9; }
+  86% { opacity: .9; }
+  100% { transform: translateX(360%); opacity: 0; }
+}
+
+/* 数据流竖条 */
+.image-hero__stream {
+  position: absolute;
+  left: 42%;
+  top: 16%;
+  bottom: 16%;
+  display: flex;
+  gap: 7px;
+  opacity: .55;
+}
+.image-hero__stream i {
+  width: 2px;
+  height: 100%;
+  border-radius: 2px;
+  background: linear-gradient(180deg, transparent, rgba(74, 224, 255, .85), transparent);
+  transform-origin: top center;
+  animation: image-stream 2.8s ease-in-out infinite;
+  animation-delay: calc(var(--n) * .17s);
+}
+@keyframes image-stream {
+  0%, 100% { transform: scaleY(.22); opacity: .2; }
+  50% { transform: scaleY(1); opacity: .95; }
+}
+
+/* 取景框角标 */
+.image-hero__frame {
+  position: absolute;
+  left: 54%;
+  top: 50%;
+  width: 124px;
+  height: 78px;
+  transform: translate(-50%, -50%);
+  border: 1px dashed rgba(37, 217, 255, .22);
+  animation: image-frame 4s ease-in-out infinite;
+}
+.image-hero__frame i {
+  position: absolute;
+  width: 13px;
+  height: 13px;
+  border: 2px solid #4ce8ff;
+  filter: drop-shadow(0 0 5px rgba(37, 217, 255, .7));
+}
+.image-hero__frame i:nth-child(1) { left: -1px; top: -1px; border-right: 0; border-bottom: 0; }
+.image-hero__frame i:nth-child(2) { right: -1px; top: -1px; border-left: 0; border-bottom: 0; }
+.image-hero__frame i:nth-child(3) { left: -1px; bottom: -1px; border-right: 0; border-top: 0; }
+.image-hero__frame i:nth-child(4) { right: -1px; bottom: -1px; border-left: 0; border-top: 0; }
+@keyframes image-frame {
+  0%, 100% { opacity: .45; box-shadow: inset 0 0 16px rgba(37, 217, 255, .06); }
+  50% { opacity: .95; box-shadow: inset 0 0 26px rgba(37, 217, 255, .16); }
+}
+
+@media (max-width: 1100px) {
+  .image-hero__frame { display: none; }
+  .image-hero__stream { left: 52%; }
+}
+@media (max-width: 820px) {
+  .image-hero__stream { display: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .image-hero__grid,
+  .image-hero__grid::after,
+  .image-hero__scan,
+  .image-hero__stream i,
+  .image-hero__frame { animation: none; }
+}
 
 .image-stats {
   display: grid;

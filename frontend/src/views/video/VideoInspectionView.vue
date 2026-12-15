@@ -1,6 +1,15 @@
 <template>
   <div class="video-page">
     <header class="video-heading">
+      <div class="video-heading__fx" aria-hidden="true">
+        <span class="vh-crt" />
+        <span class="vh-sweep" />
+        <span class="vh-rec">LIVE ANALYSIS</span>
+        <span class="vh-track"><b>TARGET 0.97</b></span>
+        <span class="vh-lock"><i /><i /><i /><i /></span>
+        <span class="vh-rings"><i /><i /></span>
+        <span class="vh-ticks" />
+      </div>
       <div><span>REAL FLIGHT VIDEO ANALYSIS</span><h1>无人机视频智能检测</h1><p>上传真实飞行录像或巡检图片，支持重复检测；阳性结果同步至影像管理、检测结果和复核工作台。</p></div>
       <div class="video-heading__link"><i /> 原始文件私有存储 <b>MODEL PIPELINE</b></div>
     </header>
@@ -257,4 +266,219 @@ defineExpose({ uploadSelectedFile, selectedTaskId, seekTo, selectJob })
 .result-dest li button{border:0;background:transparent;color:#2bd6ff;font-size:10px;text-align:left;padding:0;cursor:pointer}
 .result-dest li span{color:#cfeaf8;font-size:11px}
 @media(max-width:1100px){.result-dest ul{grid-template-columns:1fr}}
+</style>
+
+<style scoped>
+/* ---- 视频监控：扫描 / 识别 / 锁定 ---- */
+.video-heading {
+  position: relative;
+  overflow: hidden;
+  background:
+    radial-gradient(circle at 62% 48%, rgba(20, 120, 150, .22), transparent 46%),
+    radial-gradient(circle at 90% -10%, rgba(37, 217, 255, .16), transparent 48%),
+    linear-gradient(120deg, #05192a 0%, #071f33 46%, #04101b 100%);
+}
+.video-heading > div:not(.video-heading__fx) { position: relative; z-index: 2; }
+.video-heading__fx {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+.video-heading::after {
+  content: '';
+  position: absolute;
+  left: 5%;
+  right: 4%;
+  bottom: 0;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, rgba(37, 217, 255, .5), transparent);
+}
+
+/* 监控画面 CRT 横纹 */
+.vh-crt {
+  position: absolute;
+  inset: -20% 0;
+  background: repeating-linear-gradient(180deg,
+    rgba(120, 230, 255, .06) 0 1px,
+    transparent 1px 4px);
+  animation: vh-crt 6s linear infinite;
+}
+@keyframes vh-crt { to { transform: translateY(8px); } }
+
+/* 竖向扫描光柱（带拖尾） */
+.vh-sweep {
+  position: absolute;
+  top: -12%;
+  bottom: -12%;
+  width: 18%;
+  background: linear-gradient(90deg,
+    transparent,
+    rgba(37, 217, 255, .04) 52%,
+    rgba(120, 240, 255, .26) 88%,
+    rgba(160, 248, 255, .85) 99%,
+    transparent);
+  filter: blur(1.2px);
+  animation: vh-sweep 6.8s cubic-bezier(.45, .05, .55, .95) infinite;
+}
+@keyframes vh-sweep {
+  0% { transform: translateX(-130%); opacity: 0; }
+  8% { opacity: .9; }
+  92% { opacity: .9; }
+  100% { transform: translateX(680%); opacity: 0; }
+}
+
+/* 录制指示灯 */
+.vh-rec {
+  position: absolute;
+  left: 39%;
+  top: 13%;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 8px;
+  letter-spacing: 1.8px;
+  color: rgba(255, 138, 149, .8);
+  white-space: nowrap;
+}
+.vh-rec::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #ff5f6d;
+  box-shadow: 0 0 9px #ff5f6d;
+  animation: vh-rec 1.4s ease-in-out infinite;
+}
+@keyframes vh-rec {
+  0%, 100% { opacity: 1; box-shadow: 0 0 9px #ff5f6d; }
+  50% { opacity: .25; box-shadow: 0 0 2px #ff5f6d; }
+}
+
+/* 移动目标追踪框（识别中） */
+.vh-track {
+  position: absolute;
+  width: 80px;
+  height: 46px;
+  border: 1.5px solid rgba(53, 240, 208, .9);
+  box-shadow: 0 0 14px rgba(53, 240, 208, .28), inset 0 0 10px rgba(53, 240, 208, .1);
+  animation: vh-track 11s ease-in-out infinite;
+}
+.vh-track::before,
+.vh-track::after {
+  content: '';
+  position: absolute;
+  background: rgba(53, 240, 208, .5);
+}
+.vh-track::before { left: 50%; top: 0; bottom: 0; width: 1px; }
+.vh-track::after { top: 50%; left: 0; right: 0; height: 1px; }
+.vh-track b {
+  position: absolute;
+  left: -1px;
+  bottom: 100%;
+  margin-bottom: 4px;
+  padding: 1px 5px;
+  font-size: 8px;
+  font-weight: 500;
+  letter-spacing: .6px;
+  color: #04221d;
+  background: #35f0d0;
+  white-space: nowrap;
+}
+@keyframes vh-track {
+  0%, 8% { left: 42%; top: 40%; }
+  18%, 24% { left: 49%; top: 28%; }
+  34%, 40% { left: 45%; top: 50%; }
+  50%, 56% { left: 53%; top: 33%; }
+  66%, 72% { left: 48%; top: 46%; }
+  82%, 100% { left: 54%; top: 38%; }
+}
+
+/* 已锁定目标（红色角标） */
+.vh-lock {
+  position: absolute;
+  left: 61%;
+  top: 34%;
+  width: 58px;
+  height: 36px;
+  animation: vh-lock 5.2s ease-in-out infinite;
+}
+.vh-lock i {
+  position: absolute;
+  width: 10px;
+  height: 10px;
+  border: 2px solid #ff5f6d;
+  filter: drop-shadow(0 0 5px rgba(255, 95, 109, .85));
+}
+.vh-lock i:nth-child(1) { left: -1px; top: -1px; border-right: 0; border-bottom: 0; }
+.vh-lock i:nth-child(2) { right: -1px; top: -1px; border-left: 0; border-bottom: 0; }
+.vh-lock i:nth-child(3) { left: -1px; bottom: -1px; border-right: 0; border-top: 0; }
+.vh-lock i:nth-child(4) { right: -1px; bottom: -1px; border-left: 0; border-top: 0; }
+@keyframes vh-lock {
+  0%, 28% { opacity: 0; transform: scale(1.4); }
+  40%, 76% { opacity: 1; transform: scale(1); }
+  88%, 100% { opacity: 0; transform: scale(1.12); }
+}
+
+/* 锁定脉冲环 */
+.vh-rings {
+  position: absolute;
+  left: 61%;
+  top: 34%;
+  width: 58px;
+  height: 36px;
+}
+.vh-rings i {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 26px;
+  height: 26px;
+  margin: -13px 0 0 -13px;
+  border: 1px solid rgba(255, 95, 109, .55);
+  border-radius: 50%;
+  animation: vh-ring 3.6s ease-out infinite;
+}
+.vh-rings i:last-child { animation-delay: 1.8s; }
+@keyframes vh-ring {
+  0% { transform: scale(.45); opacity: 0; }
+  22% { opacity: .6; }
+  100% { transform: scale(4.6); opacity: 0; }
+}
+
+/* 底部 HUD 刻度 */
+.vh-ticks {
+  position: absolute;
+  right: 13%;
+  bottom: 9%;
+  width: 104px;
+  height: 5px;
+  background: repeating-linear-gradient(90deg, rgba(76, 224, 255, .8) 0 1px, transparent 1px 8px);
+  animation: vh-ticks 3.2s ease-in-out infinite;
+}
+@keyframes vh-ticks {
+  0%, 100% { opacity: .22; }
+  50% { opacity: .8; }
+}
+
+@media (max-width: 1080px) {
+  .vh-rec,
+  .vh-rings,
+  .vh-ticks { display: none; }
+  .vh-lock { left: 64%; }
+}
+@media (max-width: 860px) {
+  .vh-track,
+  .vh-lock { display: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .vh-crt,
+  .vh-sweep,
+  .vh-rec::before,
+  .vh-track,
+  .vh-lock,
+  .vh-rings i,
+  .vh-ticks { animation: none; }
+}
 </style>

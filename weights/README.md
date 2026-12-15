@@ -1,19 +1,27 @@
-# 模型权重目录（.onnx 文件不入库）
+# 模型权重目录
 
-## 加载权重
+## 当前权重（已入库）
 
-AI 服务默认读取 `uav_its.onnx` 和 `uav_its.metadata.json`。迁移时将两个文件放在同一目录。权重不进入 Git，已训练模型的逐类结果见 [验收文档](../docs/detection-coverage.md)。
+`road_damage_4cls_yolov8s_896.onnx` —— 本地训练的 YOLOv8s + P2 小目标检测头，896 输入，4 类（纵向裂缝/横向裂缝/网裂/坑槽），42 MB。
 
-自有模型采用 YOLO11 检测模型的 `4+类别数` 输出格式。安装脚本会试运行 ONNX 并写入类别顺序、输入尺寸、置信度阈值和校验值。可用 `MODEL_PATH` 改用其他已安装的权重。
+它已提交到本仓库，clone 后无需任何下载即可推理；`ai-service/app.py` 的默认 `MODEL_PATH` 就是它。要换成别的权重时用环境变量覆盖：
 
 ```bat
 set MODEL_PATH=E:\your\model.onnx
 uvicorn app:app --host 0.0.0.0 --port 8000
 ```
 
+`.gitignore` 里 `*.onnx` 默认不入库，仅白名单放行这一份 4 类模型（见 `!weights/road_damage_4cls_yolov8s_896.onnx`）。
+
+## 开源兜底模型（可选，非默认）
+
+`download_model.py` 会下载经 SHA-256 校验的 MIT 道路病害模型到 `uav_its.onnx`。它**不是**默认权重，只有显式设置 `MODEL_PATH=weights/uav_its.onnx` 时才会用到，且需符合 YOLO 的 `4+类别数` 输出格式。
+
+自有模型采用 YOLO 检测模型的 `4+类别数` 输出格式。安装脚本会试运行 ONNX 并写入类别顺序、输入尺寸、置信度阈值和校验值。可用 `MODEL_PATH` 改用其他已安装的权重。
+
 ## 接入 GitHub 已训练模型
 
-系统支持将多个**已核验的 ONNX 目标检测模型**作为补充模型，与默认七类模型同时推理。图片 `/detect` 和视频帧 `/detect-batch` 都使用同一清单，重复的同类框按交并比去重。默认清单 `weights/external-models.json` 为空，因此不改变当前检测结果。可用 `EXTRA_MODELS_MANIFEST` 指向另一个清单；修改后重启 AI 服务。
+系统支持将多个**已核验的 ONNX 目标检测模型**作为补充模型，与主模型同时推理。图片 `/detect` 和视频帧 `/detect-batch` 都使用同一清单，重复的同类框按交并比去重。默认清单 `weights/external-models.json` 为空，因此不改变当前检测结果。可用 `EXTRA_MODELS_MANIFEST` 指向另一个清单；修改后重启 AI 服务。
 
 1. 从模型作者的仓库下载完整 ONNX 到 `weights/candidates/`，核对仓库实际许可和训练类别；`.pt` 不放进在线推理进程。Windows 用 `Get-FileHash .\weights\candidates\模型.onnx -Algorithm SHA256` 取得摘要。
 2. 在 `external-models.json` 的 `models` 数组添加条目。例如单类坑槽模型：

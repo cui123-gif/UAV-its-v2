@@ -12,6 +12,8 @@ private_uploads/
 weights/*.onnx
 weights/*.pt
 weights/*.metadata.json
+# 仅白名单放行 4 类自训练模型，其余权重不入库
+!weights/road_damage_4cls_yolov8s_896.onnx
 node_modules/
 dist/
 .vite/

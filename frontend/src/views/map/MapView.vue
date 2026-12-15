@@ -1,5 +1,24 @@
 <template>
   <div class="page-card map-view">
+    <header class="business-hero map-hero">
+      <div class="map-fx" aria-hidden="true">
+        <svg viewBox="0 0 800 160">
+          <path class="c1" d="M70,122 C140,58 262,50 344,78 C426,106 520,94 604,58 C664,32 744,40 786,70" />
+          <path class="c2" d="M48,58 C146,110 258,122 360,96 C462,70 562,90 634,120 C702,148 762,136 792,108" />
+          <path class="c3" d="M170,152 C214,100 318,78 420,92 C522,106 604,142 706,130" />
+          <path class="c4" d="M0,30 C92,52 172,18 262,34 C362,52 452,18 562,26 C664,34 744,8 800,20" />
+          <path class="c5" d="M226,12 C292,58 386,70 470,44 C536,22 604,14 656,42 C700,66 726,64 756,48" />
+        </svg>
+        <span class="pin pin-a"></span>
+        <span class="pin pin-b"></span>
+      </div>
+      <div>
+        <span class="business-hero__eyebrow">UAV-ITS / GEO BOARD</span>
+        <h1>病害地图看板</h1>
+        <p>基于真实影像 GPS 与路段坐标，呈现病害与路线的空间分布。</p>
+      </div>
+      <div class="business-hero__count"><strong>{{ points.length }}</strong><span>地图点位</span></div>
+    </header>
     <div class="toolbar map-toolbar">
       <span class="map-attr">腾讯地图 · GCJ-02</span>
       <div class="map-layers">
@@ -225,8 +244,78 @@ defineExpose({ load, render, layers, points, lines, routes })
 .map-layers span{font-size:10px;color:#7194aa;letter-spacing:1px}
 .map-focus{font-size:11px;color:#5fe0b8}
 .map-attr{color:#a3c2d3;font-size:12px}
-.map-canvas{height:calc(100vh - 220px);min-height:420px;border:1px solid #24546f;border-radius:8px;overflow:hidden;background:#08192a}
+.map-canvas{height:calc(100vh - 420px);min-height:420px;border:1px solid #24546f;border-radius:8px;overflow:hidden;background:#08192a}
 .map-note{margin:0;font-size:11px;color:#628198;line-height:1.7}
 .map-error{padding:8px 12px;border:1px solid #8a3b46;border-radius:7px;background:#3a162066;color:#ffb3bd;font-size:11px}
 @media(max-width:900px){.map-toolbar{align-items:stretch}}
+
+.map-hero {
+  border-color: rgba(53, 214, 255, .22);
+  background:
+    radial-gradient(circle at 70% 30%, rgba(53, 214, 255, .12), transparent 50%),
+    linear-gradient(120deg, #061b26, #082634 55%, #04121c);
+}
+.map-hero::after { content: none; }
+.map-hero > div:not(.map-fx) { position: relative; z-index: 2; }
+.map-hero .business-hero__count {
+  z-index: 2;
+  border-color: rgba(53, 214, 255, .3);
+  background: rgba(6, 31, 45, .68);
+}
+.map-hero .business-hero__count strong { color: #35d6ff; }
+.map-hero h1 { letter-spacing: .5px; }
+
+.map-fx { position: absolute; inset: 0; z-index: 0; pointer-events: none; overflow: hidden; }
+.map-fx svg { position: absolute; right: 0; top: 0; width: 60%; height: 100%; opacity: .45; }
+.map-fx path {
+  fill: none;
+  stroke: rgba(70, 200, 235, .35);
+  stroke-width: 1;
+  animation: map-contour 10s ease-in-out infinite;
+}
+.map-fx .c2 { animation-duration: 12s; animation-delay: -1.5s; }
+.map-fx .c3 { animation-duration: 14s; animation-delay: -3s; }
+.map-fx .c4 { animation-duration: 8s; animation-delay: -4.5s; }
+.map-fx .c5 { animation-duration: 11s; animation-delay: -6s; }
+
+.map-fx .pin {
+  position: absolute;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: #35d6ff;
+  box-shadow: 0 0 9px rgba(53, 214, 255, .85);
+  transform: translate(-50%, -50%);
+}
+.map-fx .pin-a { left: 46%; top: 38%; }
+.map-fx .pin-b { left: 58%; top: 62%; }
+.map-fx .pin::before {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 16px;
+  height: 16px;
+  margin: -8px 0 0 -8px;
+  border: 1px solid rgba(53, 214, 255, .6);
+  border-radius: 50%;
+  animation: map-pin 3.6s ease-out infinite;
+}
+.map-fx .pin-b::before { animation-delay: 1.8s; }
+
+@keyframes map-contour {
+  0%, 100% { transform: translateY(-4px); opacity: .6; }
+  50% { transform: translateY(4px); opacity: 1; }
+}
+@keyframes map-pin {
+  0% { transform: scale(.5); opacity: .85; }
+  100% { transform: scale(2.3); opacity: 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .map-fx path, .map-fx .pin::before { animation: none; }
+}
+@media (max-width: 900px) {
+  .map-fx svg, .map-fx .pin { display: none; }
+}
 </style>
