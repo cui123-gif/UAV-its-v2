@@ -860,7 +860,7 @@ onBeforeUnmount(() => {
 .route-page :deep(.leaflet-control-attribution a) { color: #56a9c4; }
 .route-page :deep(.leaflet-container) { background: #06131f; }
 .route-page :deep(.leaflet-tile-pane) {
-  filter: saturate(0.45) brightness(0.58) contrast(1.2) hue-rotate(165deg);
+  filter: saturate(1.04) brightness(0.97);
 }
 
 @media (prefers-reduced-motion: reduce) {

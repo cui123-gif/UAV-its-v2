@@ -1,5 +1,5 @@
 """巡检任务：CRUD + 状态机流转（含断点续飞 checkpoint）。"""
-from datetime import datetime
+from datetime import date, datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
@@ -39,6 +39,16 @@ class TransitionIn(BaseModel):
     progress_percent: int | None = None
 
 
+def parse_planned_date(value: str | None) -> date | None:
+    """前端提交 YYYY-MM-DD 字符串；数据库列为 Date，需转成 date 对象。"""
+    if not value:
+        return None
+    try:
+        return datetime.strptime(str(value)[:10], "%Y-%m-%d").date()
+    except (ValueError, TypeError):
+        return None
+
+
 @router.get("")
 def list_tasks(status: str = "", road_id: int | None = None, mine: bool = False,
                db: Session = Depends(get_db), user=Depends(get_current_user)):
@@ -67,7 +77,9 @@ def get_task(pk: int, db: Session = Depends(get_db), _u=Depends(get_current_user
 @router.post("")
 def create_task(body: TaskIn, request: Request, db: Session = Depends(get_db),
                 user=Depends(require_perm("task:write"))):
-    t = Task(code=next_code(db), status="pending", **body.model_dump())
+    data = body.model_dump()
+    data["planned_date"] = parse_planned_date(data.get("planned_date"))
+    t = Task(code=next_code(db), status="pending", **data)
     if user.role == "operator" and not t.operator_id:
         t.operator_id = user.id
     db.add(t)
@@ -85,7 +97,9 @@ def update_task(pk: int, body: TaskIn, request: Request, db: Session = Depends(g
         raise HTTPException(404, "任务不存在")
     if t.status != "pending":
         raise HTTPException(400, "仅待执行状态的任务可修改")
-    for k, v in body.model_dump().items():
+    data = body.model_dump()
+    data["planned_date"] = parse_planned_date(data.get("planned_date"))
+    for k, v in data.items():
         setattr(t, k, v)
     db.commit()
     write_audit(db, user, "task:update", t.code, body.model_dump(), request)

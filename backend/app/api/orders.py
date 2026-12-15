@@ -81,8 +81,13 @@ def create_order(body: OrderIn, request: Request, db: Session = Depends(get_db),
             raise HTTPException(409, str(exc)) from exc
         if not detection:
             raise HTTPException(404, "检测结果不存在")
-    o = WorkOrder(code=next_code(db), status="pending", creator_id=user.id,
-                  **body.model_dump())
+    data = body.model_dump()
+    if data.get("deadline"):
+        try:
+            data["deadline"] = datetime.strptime(str(data["deadline"])[:10], "%Y-%m-%d").date()
+        except (ValueError, TypeError):
+            data["deadline"] = None
+    o = WorkOrder(code=next_code(db), status="pending", creator_id=user.id, **data)
     db.add(o)
     db.flush()
     db.add(OrderEvent(order_id=o.id, event="created", actor_id=user.id,
