@@ -89,7 +89,7 @@ class Assessment(Base, IdMixin, TimeMixin):
     cause_analysis: Mapped[str | None] = mapped_column(Text)
     suggestion: Mapped[str | None] = mapped_column(Text)
     est_cost: Mapped[float | None] = mapped_column(DECIMAL(10, 2))
-    source: Mapped[str] = mapped_column(String(10), default="auto", server_default="auto")
+    source: Mapped[str] = mapped_column(String(20), default="auto", server_default="auto")
     assessor_id: Mapped[int | None] = mapped_column(
         BIGINT, ForeignKey("users.id", ondelete="SET NULL")
     )

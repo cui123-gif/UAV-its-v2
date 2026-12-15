@@ -70,6 +70,48 @@ PARAM_SPECS: dict[str, dict] = {
         "effect": "应用启动与管理端手动清理时，删除超过保留期的审计日志",
         "consumers": "services/log_retention.py、api/system.py",
     },
+    "vlm_screen_max_frames": {
+        "type": "int", "min": 1, "max": 60, "step": 1, "unit": "帧",
+        "default": "60", "env": "vlm_screen_max_frames",
+        "description": "长尾筛查最多送审帧数",
+        "effect": "POST /api/ai/screen 的抽帧上限；请求显式传 max_frames 时以请求为准",
+        "consumers": "api/ai.py、services/screening_sample.py",
+    },
+    "vlm_screen_interval_seconds": {
+        "type": "float", "min": 2.0, "max": 30.0, "step": 0.5, "unit": "秒",
+        "default": "2.0", "env": "vlm_screen_interval_seconds",
+        "description": "长尾筛查抽帧最小间隔",
+        "effect": "POST /api/ai/screen 的相邻候选帧最小时间差",
+        "consumers": "api/ai.py、services/screening_sample.py",
+    },
+    "vlm_review_conf_min": {
+        "type": "float", "min": 0.0, "max": 0.5, "step": 0.05, "unit": "",
+        "default": "0.25", "env": "vlm_review_conf_min",
+        "description": "疑难复核置信区间下限",
+        "effect": "POST /api/ai/verify 仅复判置信度落在此区间内的检测",
+        "consumers": "api/ai.py",
+    },
+    "vlm_review_conf_max": {
+        "type": "float", "min": 0.25, "max": 0.95, "step": 0.05, "unit": "",
+        "default": "0.5", "env": "vlm_review_conf_max",
+        "description": "疑难复核置信区间上限",
+        "effect": "POST /api/ai/verify 仅复判置信度落在此区间内的检测",
+        "consumers": "api/ai.py",
+    },
+    "vlm_cache_ttl_days": {
+        "type": "int", "min": 1, "max": 30, "step": 1, "unit": "天",
+        "default": "7", "env": "vlm_cache_ttl_days",
+        "description": "VLM 判定缓存 TTL",
+        "effect": "Redis 判定缓存键的过期时间；Redis 不可用时跳过缓存",
+        "consumers": "services/vlm_judge.py",
+    },
+    "hard_example_retrain_threshold": {
+        "type": "int", "min": 10, "max": 1000, "step": 10, "unit": "条",
+        "default": "50", "env": "hard_example_retrain_threshold",
+        "description": "难例重训门槛数量",
+        "effect": "某类难例达此数量时提示可触发小模型重训",
+        "consumers": "services/hard_example.py",
+    },
 }
 
 

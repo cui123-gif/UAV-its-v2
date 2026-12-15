@@ -65,6 +65,11 @@ CATEGORIES = {
 # cls -> 中文名（唯一映射来源，接口与聚合共用）
 CLS_NAMES = {item["cls"]: item["name"] for item in CATEGORIES.values()}
 
+# VLM 长尾零样本类别默认集（可按 ModelVersion.long_tail_classes 扩展）；
+# 判定时须校验候选不含 YOLO_TRAINED_CLASSES，避免把已训练类别送 VLM 烧 token。
+LONG_TAIL_DEFAULTS = ["A01", "A02", "A03", "B01", "B02", "B03", "C01", "C02"]
+YOLO_TRAINED_CLASSES = ["B04", "B05", "B06", "B07"]
+
 
 def category_name(cls: str | None) -> str:
     return CLS_NAMES.get(cls or "", cls or "")

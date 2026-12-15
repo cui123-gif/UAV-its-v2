@@ -1,4 +1,6 @@
+from app.models.ai_judgement import AiJudgement, AiJudgementCandidate
 from app.models.base_data import Device, FlightRoute, Road
+from app.models.hard_example import HardExample
 from app.models.inspection import Assessment, Detection, Review
 from app.models.order import OrderEvent, WorkOrder
 from app.models.system import AuditLog, ModelVersion, SysParam
@@ -10,4 +12,5 @@ __all__ = [
     "User", "RefreshToken", "Road", "Device", "FlightRoute", "Task", "Image",
     "Detection", "Assessment", "Review", "WorkOrder", "OrderEvent",
     "ModelVersion", "SysParam", "AuditLog", "VideoInspectionJob", "VideoJobFrame",
+    "AiJudgement", "AiJudgementCandidate", "HardExample",
 ]

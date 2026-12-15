@@ -10,6 +10,7 @@ EXPECTED_TABLES = {
     "users", "refresh_tokens", "roads", "devices", "flight_routes", "tasks", "images",
     "detections", "reviews", "assessments", "video_inspection_jobs", "video_job_frames",
     "work_orders", "order_events", "model_versions", "sys_params", "audit_logs",
+    "ai_judgements", "ai_judgement_candidates", "hard_examples",
 }
 
 

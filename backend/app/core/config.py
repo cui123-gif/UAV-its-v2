@@ -33,6 +33,20 @@ class Settings(BaseSettings):
     llm_model: str = "deepseek-chat"
     llm_timeout_seconds: float = 40.0
 
+    llm_vision_enabled: bool = False
+    llm_vision_base_url: str = ""
+    llm_vision_api_key: str = ""
+    llm_vision_model: str = "glm-4v"
+    vlm_timeout_seconds: float = 8.0
+    vlm_roi_token_limit: int = 1500
+    vlm_roi_max_side: int = 768
+    vlm_screen_max_frames: int = 60
+    vlm_screen_interval_seconds: float = 2.0
+    vlm_review_conf_min: float = 0.25
+    vlm_review_conf_max: float = 0.5
+    vlm_cache_ttl_days: int = 7
+    hard_example_retrain_threshold: int = 50
+
     upload_dir: str = "uploads"
     image_max_mb: int = 50
     video_max_mb: int = 1024
@@ -64,6 +78,11 @@ class Settings(BaseSettings):
                 raise ValueError("生产环境必须设置至少 32 字符的 JWT_SECRET")
             if "uavits_dev_2026" in self.database_url:
                 raise ValueError("生产环境不能使用开发数据库口令")
+            if self.llm_vision_enabled:
+                if not self.llm_vision_base_url.strip():
+                    raise ValueError("生产环境启用 VLM 时必须设置 LLM_VISION_BASE_URL")
+                if len(self.llm_vision_api_key) < 32:
+                    raise ValueError("生产环境启用 VLM 时 LLM_VISION_API_KEY 至少 32 字符")
         return self
 
     @property
@@ -84,6 +103,12 @@ class Settings(BaseSettings):
     @property
     def llm_configured(self) -> bool:
         return self.llm_enabled and bool(self.llm_api_key.strip() and self.llm_base_url.strip())
+
+    @property
+    def vlm_configured(self) -> bool:
+        return self.llm_vision_enabled and bool(
+            self.llm_vision_api_key.strip() and self.llm_vision_base_url.strip()
+        )
 
     @property
     def upload_path(self) -> Path:

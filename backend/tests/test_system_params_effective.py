@@ -374,7 +374,12 @@ def test_purge_window_follows_param_without_explicit_months(db):
 
 # ---------------------------------------------------------------- 参数台账
 def test_catalog_reports_effective_value_and_its_source(db, monkeypatch):
-    monkeypatch.setattr(params, "settings", SimpleNamespace(image_max_mb=50, video_max_mb=1024))
+    monkeypatch.setattr(params, "settings", SimpleNamespace(
+        image_max_mb=50, video_max_mb=1024,
+        vlm_screen_max_frames=60, vlm_screen_interval_seconds=2.0,
+        vlm_review_conf_min=0.25, vlm_review_conf_max=0.5,
+        vlm_cache_ttl_days=7, hard_example_retrain_threshold=50,
+    ))
 
     by_key = {row["param_key"]: row for row in params.catalog(db)}
 
