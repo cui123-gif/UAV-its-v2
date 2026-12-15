@@ -13,7 +13,7 @@
         <h1>病害检测结果</h1>
         <p>汇总 AI 推理输出的病害目标，按危害等级与复核状态跟踪处置入口，标注框来自模型原始坐标。</p>
       </div>
-      <div class="business-hero__count"><strong>{{ rows.length }}</strong><span>检出目标</span></div>
+      <div class="business-hero__count"><strong>{{ sortedRows.length }}</strong><span>检出目标</span></div>
     </header>
 
     <div class="business-stats detection-stats">
@@ -61,7 +61,31 @@
       <p v-else class="muted dist-empty">暂无检测结果，触发推理后自动统计危害等级</p>
 
       <div class="business-panel__heading list-heading">
-        <div><h2>检测结果列表</h2><p>可按危害等级与复核状态筛选，查看标注框与详情</p></div>
+        <div><h2>检测结果列表</h2><p>点击任务模块切换查看范围，可按危害等级与复核状态筛选</p></div>
+      </div>
+      <div class="task-cards">
+        <button type="button" class="task-card" :class="{ 'is-active': activeTask === 'all' }"
+                @click="activeTask = 'all'">
+          <span class="task-card__code">ALL</span>
+          <b>全部检测结果</b>
+          <div class="task-card__stats">
+            <span>{{ allStats.total }} 个目标</span>
+            <span>{{ allStats.pending }} 待复核</span>
+            <span v-if="allStats.suspect">{{ allStats.suspect }} 疑似</span>
+          </div>
+        </button>
+        <button v-for="g in taskGroups" :key="g.key" type="button" class="task-card"
+                :class="{ 'is-active': activeTask === g.key, 'task-card--none': g.key === 'none' }"
+                @click="activeTask = g.key">
+          <span class="task-card__code">{{ g.code }}</span>
+          <b>{{ g.name }}</b>
+          <div class="task-card__stats">
+            <span>{{ g.total }} 个目标</span>
+            <span>{{ g.pending }} 待复核</span>
+            <span v-if="g.suspect">{{ g.suspect }} 疑似</span>
+          </div>
+          <em class="task-card__level" :class="`lv-${g.maxLevel}`">{{ g.maxLevelText }}</em>
+        </button>
       </div>
       <div class="toolbar business-toolbar">
         <el-select v-model="level" clearable placeholder="危害等级" style="width:140px" @change="load">
@@ -74,12 +98,13 @@
           <el-option label="已驳回" value="rejected" />
           <el-option label="误报" value="false_positive" />
         </el-select>
+        <el-checkbox v-model="onlySuspect">仅看疑似</el-checkbox>
         <el-button :icon="Refresh" @click="load">刷新</el-button>
         <el-button v-if="auth.can('detect:trigger')" type="primary" :icon="Aim"
                    @click="$router.push('/images')">去触发检测</el-button>
       </div>
 
-      <el-table :data="rows" v-loading="loading" class="business-table">
+      <el-table :data="sortedRows" v-loading="loading" class="business-table">
         <el-table-column label="缩略图" width="112">
           <template #default="{ row }">
             <div class="thumb">
@@ -91,7 +116,10 @@
         </el-table-column>
         <el-table-column label="病害类型" min-width="170">
           <template #default="{ row }">
-            <div class="cell-main">{{ clsName(row.cls) }}</div>
+            <div class="cell-main">
+              {{ clsName(row.cls) }}
+              <span v-if="row.suspect" class="suspect-pill">疑似</span>
+            </div>
             <div class="cell-sub">{{ categoryText(row) }}</div>
           </template>
         </el-table-column>
@@ -135,7 +163,7 @@
           </div>
         </template>
       </el-table>
-      <div class="business-panel__footer">显示 {{ rows.length }} 条检测结果 <span>标注框为模型原始输出</span></div>
+      <div class="business-panel__footer">显示 {{ sortedRows.length }} 条检测结果 <span>按关联任务分组 · 标注框为模型原始输出</span></div>
     </section>
 
     <el-dialog v-model="visible" title="检测详情" width="min(860px, 94vw)">
@@ -164,10 +192,10 @@
 </template>
 
 <script setup>
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Aim, Refresh } from '@element-plus/icons-vue'
-import { assessmentsApi, detectionsApi } from '@/api/business'
+import { assessmentsApi, detectionsApi, tasksApi } from '@/api/business'
 import { useAuthStore } from '@/stores/auth'
 
 const auth = useAuthStore()
@@ -176,6 +204,9 @@ const levels = ref([])
 const cats = ref([])
 const level = ref(null)
 const reviewStatus = ref('')
+const activeTask = ref('all')
+const onlySuspect = ref(false)
+const tasks = ref([])
 const loading = ref(false)
 const visible = ref(false)
 const cur = ref(null)
@@ -190,24 +221,78 @@ const levelCode = (l) => (levels.value.find((x) => x.level === l) || {}).code ||
 const levelName = (l) => (levels.value.find((x) => x.level === l) || {}).name || ''
 const reviewLabel = (s) => REVIEW_LABEL[s] || s || '待复核'
 
+const taskGroups = computed(() => {
+  const list = onlySuspect.value ? rows.value.filter((r) => r.suspect) : rows.value
+  const map = new Map()
+  list.forEach((r) => {
+    const key = r.task_id || 'none'
+    if (!map.has(key)) {
+      map.set(key, { key, total: 0, pending: 0, suspect: 0, maxLevel: 0 })
+    }
+    const g = map.get(key)
+    g.total += 1
+    if ((r.review_status || 'pending') === 'pending') g.pending += 1
+    if (r.suspect) g.suspect += 1
+    g.maxLevel = Math.max(g.maxLevel, Number(r.level) || 0)
+  })
+  return [...map.values()]
+    .map((g) => {
+      const t = g.key === 'none' ? null : tasks.value.find((x) => x.id === g.key)
+      return {
+        ...g,
+        code: t ? t.code : '未关联',
+        name: t ? t.name : '未关联任务',
+        maxLevelText: g.maxLevel ? `最高 ${levelCode(g.maxLevel)}级` : '未定级',
+      }
+    })
+    .sort((a, b) => {
+      if (a.key === 'none') return 1
+      if (b.key === 'none') return -1
+      return a.key - b.key
+    })
+})
+
+const allStats = computed(() => {
+  const list = onlySuspect.value ? rows.value.filter((r) => r.suspect) : rows.value
+  return {
+    total: list.length,
+    pending: list.filter((r) => (r.review_status || 'pending') === 'pending').length,
+    suspect: list.filter((r) => r.suspect).length,
+  }
+})
+
+const sortedRows = computed(() => {
+  let list = onlySuspect.value ? rows.value.filter((r) => r.suspect) : rows.value
+  if (activeTask.value !== 'all') {
+    list = list.filter((r) => (r.task_id || 'none') === activeTask.value)
+  }
+  return list
+})
+
+watch(taskGroups, (list) => {
+  if (activeTask.value !== 'all' && !list.some((g) => g.key === activeTask.value)) {
+    activeTask.value = 'all'
+  }
+})
+
 const stats = computed(() => {
-  const total = rows.value.length
-  const confs = rows.value.map((r) => Number(r.conf)).filter((v) => Number.isFinite(v))
+  const total = sortedRows.value.length
+  const confs = sortedRows.value.map((r) => Number(r.conf)).filter((v) => Number.isFinite(v))
   return {
     total,
-    pending: rows.value.filter((r) => (r.review_status || 'pending') === 'pending').length,
-    highRisk: rows.value.filter((r) => Number(r.level) >= 3).length,
+    pending: sortedRows.value.filter((r) => (r.review_status || 'pending') === 'pending').length,
+    highRisk: sortedRows.value.filter((r) => Number(r.level) >= 3).length,
     avgConf: confs.length ? `${((confs.reduce((a, b) => a + b, 0) / confs.length) * 100).toFixed(1)}%` : '-',
   }
 })
 
 const levelDist = computed(() => {
   const counter = new Map()
-  rows.value.forEach((r) => {
+  sortedRows.value.forEach((r) => {
     const key = Number(r.level) || 0
     counter.set(key, (counter.get(key) || 0) + 1)
   })
-  const total = rows.value.length || 1
+  const total = sortedRows.value.length || 1
   return [...counter.entries()]
     .sort((a, b) => b[0] - a[0])
     .map(([key, count]) => ({
@@ -278,6 +363,11 @@ onMounted(async () => {
   const { metaApi } = await import('@/api')
   levels.value = await metaApi.levels()
   cats.value = await metaApi.categories()
+  try {
+    tasks.value = await tasksApi.list()
+  } catch {
+    tasks.value = []
+  }
 })
 </script>
 
@@ -424,4 +514,22 @@ onMounted(async () => {
   .detection-fx__beam { display: none; }
   .detection-fx__scale { width: 72%; }
 }
+</style>
+
+<style scoped>
+.task-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 10px; margin: 12px 0 14px; }
+.task-card { position: relative; display: flex; flex-direction: column; gap: 6px; padding: 12px 14px; border: 1px solid rgba(62, 170, 234, .22); border-radius: 9px; background: linear-gradient(150deg, rgba(13, 40, 62, .92), rgba(8, 26, 44, .86)); color: #cfe8f6; text-align: left; cursor: pointer; transition: .2s ease; overflow: hidden; }
+.task-card:hover { border-color: rgba(53, 214, 255, .5); transform: translateY(-2px); }
+.task-card.is-active { border-color: #35d9ff; box-shadow: 0 0 0 1px rgba(53, 217, 255, .3), 0 10px 22px rgba(0, 150, 220, .18); }
+.task-card.is-active::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; background: linear-gradient(180deg, #35d9ff, #2a7fff); }
+.task-card__code { color: #5fd2ef; font-size: 10px; letter-spacing: 1.4px; }
+.task-card b { font-size: 13px; font-weight: 650; color: #e6f6ff; }
+.task-card__stats { display: flex; flex-wrap: wrap; gap: 10px; color: #7fa2b8; font-size: 11px; }
+.task-card__level { position: absolute; right: 12px; top: 11px; font-style: normal; font-size: 10px; padding: 1px 7px; border-radius: 9px; color: #9fb6c6; background: rgba(127, 157, 177, .13); }
+.task-card__level.lv-4 { color: #ff8b9c; background: rgba(255, 95, 120, .15); }
+.task-card__level.lv-3 { color: #ffbf83; background: rgba(255, 157, 77, .15); }
+.task-card__level.lv-2 { color: #ffdd8c; background: rgba(255, 207, 92, .14); }
+.task-card__level.lv-1 { color: #6fe8c2; background: rgba(53, 216, 165, .14); }
+.task-card--none .task-card__code { color: #7b93a2; }
+.suspect-pill { display: inline-block; margin-left: 6px; padding: 1px 7px; border: 1px solid rgba(255, 209, 102, .45); border-radius: 9px; color: #ffd166; font-size: 10px; line-height: 16px; vertical-align: middle; }
 </style>

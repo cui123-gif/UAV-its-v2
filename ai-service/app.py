@@ -138,7 +138,7 @@ def _require_model():
 
 @app.post("/detect")
 async def detect(file: UploadFile = File(...), conf: float | None = Form(None),
-                 iou: float = Form(IOU_THRESHOLD)):
+                 iou: float = Form(IOU_THRESHOLD), include_suspect: bool = Form(True)):
     """单张影像推理，返回归一化 bbox（0~1）、像素尺寸与统一类别字典中的类别名。
 
     大图会按 TILE_SCALE 切块放大推理，跨块结果按类别做 NMS 合并。
@@ -156,6 +156,21 @@ async def detect(file: UploadFile = File(...), conf: float | None = Form(None),
     conf_value = CONF_THRESHOLD if conf is None else float(conf)
     conf_map = CLASS_CONF if conf is None else None
 
+    # 低置信兜底：低于主阈值的候选不直接丢弃，标记为「疑似」交由人工复核
+    SUSPECT_RATIO = 0.5          # 疑似阈值 = 主阈值 × 0.5
+    SUSPECT_MAX_PER_CLASS = 2    # 每类最多保留的疑似框
+    SUSPECT_MAX_TOTAL = 6        # 疑似框总数上限
+
+    def main_threshold(cls_name: str) -> float:
+        if conf is None:
+            return float(CLASS_CONF.get(cls_name, CONF_THRESHOLD))
+        return conf_value
+
+    decode_conf = conf_value * (SUSPECT_RATIO if include_suspect else 1.0)
+    decode_map = None
+    if conf_map is not None and include_suspect:
+        decode_map = {k: max(0.01, v * SUSPECT_RATIO) for k, v in conf_map.items()}
+
     t0 = time.time()
     height, width = frame.shape[:2]
     if TILE_ENABLED:
@@ -169,32 +184,52 @@ async def detect(file: UploadFile = File(...), conf: float | None = Form(None),
         for x0, y0, x1, y1 in tiles:
             inp, meta = letterbox(frame[y0:y1, x0:x1], INPUT_SIZE)
             outputs = _session.run(None, {_model_info["input"]: inp})  # type: ignore[index]
-            raw.extend(decode_yolo_output(outputs[0], meta, CLASSES, conf_value, iou,
-                                          conf_map=conf_map, offset=(x0, y0)))
+            raw.extend(decode_yolo_output(outputs[0], meta, CLASSES, decode_conf, iou,
+                                          conf_map=decode_map, offset=(x0, y0)))
     except UnsupportedOutputLayout as exc:
         raise HTTPException(503, str(exc)) from exc
 
     total_area = float(width * height)
-    kept = nms(raw, iou)
+    main_raw = [d for d in raw if d["conf"] >= main_threshold(d["cls"])]
+    suspect_raw = [d for d in raw if d["conf"] < main_threshold(d["cls"])] if include_suspect else []
+    kept = nms(main_raw, iou)
     if VEG_FILTER_ENABLED:
         kept = [d for d in kept
                 if not is_vegetation(frame, d["xyxy"], VEG_MAX_GREEN, VEG_MAX_SATURATION)]
     kept = apply_crack_orientation(kept, frame, CRACK_ORIENT_ENABLED)
     if CRACK_MERGE_ENABLED:
         kept = merge_collinear_cracks(kept, max_gap=CRACK_MERGE_GAP)
-    detections = []
-    for d in kept:
+    def pack(d: dict, suspect: bool) -> dict:
         x1, y1, x2, y2 = d["xyxy"]
         bw, bh = x2 - x1, y2 - y1
-        detections.append({
+        item = {
             "cls": d["cls"], "category": "B", "conf": round(d["conf"], 4),
             "bbox": [round(x1 / width, 4), round(y1 / height, 4),
                      round(bw / width, 4), round(bh / height, 4)],
             "area": round(bw * bh / total_area, 4),
             "width_px": round(bw, 1), "height_px": round(bh, 1),
             "area_ratio": round(bw * bh / total_area, 4),
-        })
-    detections.sort(key=lambda d: d["conf"], reverse=True)
+        }
+        if suspect:
+            item["suspect"] = True
+        return item
+
+    detections = [pack(d, False) for d in kept]
+
+    if suspect_raw:
+        per_cls: dict[str, int] = {}
+        picked: list[dict] = []
+        for d in sorted(nms(suspect_raw, iou), key=lambda x: x["conf"], reverse=True):
+            n = per_cls.get(d["cls"], 0)
+            if n >= SUSPECT_MAX_PER_CLASS:
+                continue
+            per_cls[d["cls"]] = n + 1
+            picked.append(d)
+            if len(picked) >= SUSPECT_MAX_TOTAL:
+                break
+        detections.extend(pack(d, True) for d in picked)
+
+    detections.sort(key=lambda d: (bool(d.get("suspect")), -d["conf"]))
     return {"width": width, "height": height, "tile_count": len(tiles),
             "elapsed_ms": round((time.time() - t0) * 1000, 1), "detections": detections}
 

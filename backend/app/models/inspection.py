@@ -33,6 +33,7 @@ class Detection(Base, IdMixin, TimeMixin):
     review_status: Mapped[str] = mapped_column(
         String(20), default="pending", server_default="pending", index=True
     )
+    suspect: Mapped[int] = mapped_column(Integer, default=0, server_default="0")  # 低置信疑似
 
     def bbox_abs(self, width: int | None, height: int | None) -> list[int] | None:
         if not width or not height:
@@ -66,6 +67,7 @@ class Detection(Base, IdMixin, TimeMixin):
             "bbox_abs": self.bbox_abs(img.width, img.height) if img else None,
             "area_ratio": float(self.area_ratio) if self.area_ratio is not None else None,
             "level": self.level, "review_status": self.review_status,
+            "suspect": bool(self.suspect),
             "image": img.to_dict() if img else None,
         }
 

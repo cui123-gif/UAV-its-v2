@@ -4,6 +4,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
+from sqlalchemy import inspect, text
 
 from app.api import (
     ai, assessments, auth, base, dashboard, detections, images, meta, orders,
@@ -17,10 +18,24 @@ from app.services.video_inspection import recover_interrupted_jobs
 settings = get_settings()
 
 
+def _ensure_schema() -> None:
+    """轻量兼容迁移：create_all 不会给已存在的表补列，这里补齐新增字段。"""
+    insp = inspect(engine)
+    if not insp.has_table("detections"):
+        return
+    cols = {c["name"] for c in insp.get_columns("detections")}
+    if "suspect" not in cols:
+        with engine.begin() as conn:
+            conn.execute(text(
+                "ALTER TABLE detections ADD COLUMN suspect INTEGER NOT NULL DEFAULT 0"
+            ))
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     # 开发期建表；生产环境建议改由 Alembic 迁移管理
     Base.metadata.create_all(bind=engine)
+    _ensure_schema()
     db = SessionLocal()
     try:
         seed(db)

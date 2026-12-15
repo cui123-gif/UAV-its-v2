@@ -42,6 +42,7 @@ def save_detections(db: Session, image: Image, raw: list[dict], *, commit: bool 
             area_ratio=(bbox[2] * bbox[3]) if len(bbox) == 4 else None,
             level=CLS_BASE_LEVEL.get(cls, 2),
             review_status="pending",
+            suspect=1 if d.get("suspect") else 0,
         )
         db.add(det)
         saved.append(det)
