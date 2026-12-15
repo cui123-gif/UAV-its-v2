@@ -27,3 +27,11 @@ deploy/certs/*
 !deploy/certs/acme-challenge/
 deploy/certs/acme-challenge/*
 !deploy/certs/acme-challenge/.gitkeep
+
+# 本地部署/临时产物，不入库
+.auto-deploy/
+.security/
+.workbuddy/
+output/
+tmp/
+frontend/public/viewer-screen.html.bak
