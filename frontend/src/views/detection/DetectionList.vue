@@ -298,6 +298,12 @@ const levelCode = (l) => (levels.value.find((x) => x.level === l) || {}).code ||
 const levelName = (l) => (levels.value.find((x) => x.level === l) || {}).name || ''
 const reviewLabel = (s) => REVIEW_LABEL[s] || s || '待复核'
 
+const visibleRows = computed(() => {
+  if (focusFrame.value == null) return rows.value
+  const scoped = rows.value.filter((row) => frameIndexOf(row) === focusFrame.value)
+  return scoped.length ? scoped : rows.value
+})
+
 const taskGroups = computed(() => {
   const list = onlySuspect.value ? visibleRows.value.filter((r) => r.suspect) : visibleRows.value
   const map = new Map()
@@ -409,12 +415,6 @@ const taskIdOf = (row) => row?.task_id ?? imageOf(row).task_id ?? null
 const videoJobIdOf = (row) => row?.video_job_id ?? imageOf(row).video_job_id ?? null
 const frameIndexOf = (row) => row?.frame_index ?? imageOf(row).frame_index ?? null
 const timestampOf = (row) => row?.timestamp_ms ?? imageOf(row).timestamp_ms ?? null
-
-const visibleRows = computed(() => {
-  if (focusFrame.value == null) return rows.value
-  const scoped = rows.value.filter((row) => frameIndexOf(row) === focusFrame.value)
-  return scoped.length ? scoped : rows.value
-})
 
 const activeTags = computed(() => {
   const tags = Object.keys(filters)
