@@ -1,0 +1,119 @@
+{
+  "split": "test",
+  "images": 527,
+  "elapsed_seconds": 34.23844399999962,
+  "ensemble": {
+    "sha256": "3cfb48ee92d0985572f6c78c1cf7a53992b3117f8bed043dd385229664dff315",
+    "sources": {
+      "base": "23b9f04076e3cf26fdc43de2404a1259fafc67c1ccfff659f4ad54a71c1755b7",
+      "specialist": "90bb734fd2b6877c3210d915aa323e923008f978a310a2045daa70a2a9351bac"
+    },
+    "sizes": {
+      "base": 512,
+      "specialist": 448
+    }
+  },
+  "model": "23b9f04076e3cf26fdc43de2404a1259fafc67c1ccfff659f4ad54a71c1755b7",
+  "thresholds": {
+    "longitudinal_crack": 0.225,
+    "transverse_crack": 0.325,
+    "alligator_crack": 0.35,
+    "pothole": 0.3,
+    "water": 0.3,
+    "tunnel_lining_crack": 0.4,
+    "road_ice": 0.325
+  },
+  "counts": {
+    "longitudinal_crack": {
+      "tp": 156,
+      "fp": 80,
+      "fn": 76
+    },
+    "transverse_crack": {
+      "tp": 133,
+      "fp": 44,
+      "fn": 67
+    },
+    "alligator_crack": {
+      "tp": 12,
+      "fp": 9,
+      "fn": 32
+    },
+    "pothole": {
+      "tp": 91,
+      "fp": 43,
+      "fn": 37
+    },
+    "water": {
+      "tp": 45,
+      "fp": 78,
+      "fn": 113
+    },
+    "tunnel_lining_crack": {
+      "tp": 26,
+      "fp": 10,
+      "fn": 16
+    },
+    "road_ice": {
+      "tp": 10,
+      "fp": 1,
+      "fn": 18
+    }
+  },
+  "per_class": {
+    "longitudinal_crack": {
+      "precision": 0.6610169491525424,
+      "recall": 0.6724137931034483,
+      "f1": 0.6666666666666666,
+      "false_alarm_rate": 0.3389830508474576,
+      "support": 232
+    },
+    "transverse_crack": {
+      "precision": 0.751412429378531,
+      "recall": 0.665,
+      "f1": 0.7055702917771883,
+      "false_alarm_rate": 0.24858757062146894,
+      "support": 200
+    },
+    "alligator_crack": {
+      "precision": 0.5714285714285714,
+      "recall": 0.2727272727272727,
+      "f1": 0.36923076923076925,
+      "false_alarm_rate": 0.42857142857142855,
+      "support": 44
+    },
+    "pothole": {
+      "precision": 0.6791044776119403,
+      "recall": 0.7109375,
+      "f1": 0.6946564885496184,
+      "false_alarm_rate": 0.3208955223880597,
+      "support": 128
+    },
+    "water": {
+      "precision": 0.36585365853658536,
+      "recall": 0.2848101265822785,
+      "f1": 0.3202846975088968,
+      "false_alarm_rate": 0.6341463414634146,
+      "support": 158
+    },
+    "tunnel_lining_crack": {
+      "precision": 0.7222222222222222,
+      "recall": 0.6190476190476191,
+      "f1": 0.6666666666666666,
+      "false_alarm_rate": 0.2777777777777778,
+      "support": 42
+    },
+    "road_ice": {
+      "precision": 0.9090909090909091,
+      "recall": 0.35714285714285715,
+      "f1": 0.5128205128205128,
+      "false_alarm_rate": 0.09090909090909091,
+      "support": 28
+    }
+  },
+  "precision": 0.6409214092140921,
+  "recall": 0.5685096153846154,
+  "f1": 0.6025477707006369,
+  "false_alarm_rate": 0.35907859078590787,
+  "support": 832
+}

@@ -1,0 +1,63 @@
+{
+  "views": {
+    "base": {
+      "sha256": "23b9f04076e3cf26fdc43de2404a1259fafc67c1ccfff659f4ad54a71c1755b7",
+      "input_size": 512
+    },
+    "specialist": {
+      "file": "inspection_specialist.onnx",
+      "sha256": "90bb734fd2b6877c3210d915aa323e923008f978a310a2045daa70a2a9351bac",
+      "input_size": 448,
+      "source": "train_minority.py minority_v4, YOLO11n, 4 epochs",
+      "license": "RDD2022 CC BY-SA 4.0, FloodNet CDLA-Permissive-1.0, CTCD and Outdoor Black Ice CC BY 4.0, Ultralytics YOLO11n AGPL-3.0"
+    }
+  },
+  "classes": {
+    "longitudinal_crack": {
+      "views": [
+        "base",
+        "specialist"
+      ],
+      "threshold": 0.225
+    },
+    "transverse_crack": {
+      "views": [
+        "base",
+        "specialist"
+      ],
+      "threshold": 0.325
+    },
+    "alligator_crack": {
+      "views": [
+        "base",
+        "specialist"
+      ],
+      "threshold": 0.35
+    },
+    "pothole": {
+      "views": [
+        "base"
+      ],
+      "threshold": 0.3
+    },
+    "water": {
+      "views": [
+        "specialist"
+      ],
+      "threshold": 0.3
+    },
+    "tunnel_lining_crack": {
+      "views": [
+        "base",
+        "specialist"
+      ],
+      "threshold": 0.4
+    },
+    "road_ice": {
+      "views": [
+        "base"
+      ],
+      "threshold": 0.325
+    }
+  }
+}

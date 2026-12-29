@@ -1,0 +1,8 @@
+services:
+  frontend:
+    ports: !override
+      - "127.0.0.1:18080:80"
+      - "${UAV_DEMO_IP:?Use start-lan.bat}:18443:443"
+    volumes:
+      - ./tmp/lan-tls:/etc/nginx/tls:ro
+      - ./deploy/nginx/lan-demo.conf:/etc/nginx/conf.d/zz-lan-demo.conf:ro

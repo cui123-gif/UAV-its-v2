@@ -1,0 +1,173 @@
+# ============================================================
+#  UAV-ITS v2 容器编排（生产 / 整体演示）
+#  构建并启动： docker compose up -d --build
+#  停止：       docker compose down
+#  访问：       deploy/certs/ 下放了 fullchain.pem + privkey.pem 就走 https://<服务器>/，
+#              否则退回 http://<服务器>/（仅内网/演示，公网实例必须先放证书，见 deploy/生产上线清单.md）
+#  端口：       默认占宿主 80/443；本机想避开已有服务，在 .env 里设 HTTP_PORT=8080 HTTPS_PORT=8443
+#
+#  说明：本机开发请用根目录 start.bat（直连本机 MySQL、热更新）；
+#        本文件用于需要整体打包交付或部署到服务器的场景。
+#        三个 Dockerfile 的构建上下文都是仓库根目录，切勿单独拷贝到子目录使用。
+# ============================================================
+
+name: uav-its-v2
+
+services:
+  mysql:
+    image: mysql:8.0
+    container_name: uav-its-mysql
+    restart: unless-stopped
+    command:
+      --character-set-server=utf8mb4
+      --collation-server=utf8mb4_0900_ai_ci
+      --default-time-zone=+08:00
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?Set MYSQL_ROOT_PASSWORD in .env}
+      MYSQL_DATABASE: uav_its
+      MYSQL_USER: uav_its
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:?Set MYSQL_PASSWORD in .env}
+      TZ: Asia/Shanghai
+    volumes:
+      - mysql_data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p$$MYSQL_ROOT_PASSWORD --silent"]
+      interval: 10s
+      timeout: 5s
+      retries: 15
+
+  redis:
+    image: redis:7-alpine
+    container_name: uav-its-redis
+    restart: unless-stopped
+    command: redis-server --maxmemory 256mb --maxmemory-policy allkeys-lru
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+  backend:
+    build: &backend_build
+      context: .
+      dockerfile: deploy/Dockerfile.backend
+    container_name: uav-its-backend
+    restart: unless-stopped
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment: &backend_env
+      APP_ENV: prod
+      HOST: 0.0.0.0
+      PORT: 9000
+      DATABASE_URL: mysql+pymysql://uav_its:${MYSQL_PASSWORD:?Set MYSQL_PASSWORD in .env}@mysql:3306/uav_its?charset=utf8mb4
+      REDIS_URL: redis://redis:6379/0
+      AI_SERVICE_URL: http://ai-service:8000
+      UPLOAD_DIR: /app/uploads
+      VIDEO_PRIVATE_DIR: /app/private_uploads
+      VIDEO_MAX_MB: 1024
+      VIDEO_MAX_SAMPLED_FRAMES: 900
+      VIDEO_WORKER_EXTERNAL: ${VIDEO_WORKER_EXTERNAL:-true}
+      VIDEO_WORKER_TIMEOUT_SECONDS: ${VIDEO_WORKER_TIMEOUT_SECONDS:-300}
+      IMAGE_MAX_MB: 50
+      JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in .env}
+      BOOTSTRAP_ADMIN_PASSWORD: ${BOOTSTRAP_ADMIN_PASSWORD:-}
+      JWT_ACCESS_EXPIRE_MIN: 120
+      JWT_REFRESH_EXPIRE_DAYS: 7
+      DEMO_LOGIN_ENABLED: "false"
+      STORAGE_BACKEND: ${STORAGE_BACKEND:-local}
+      OBS_ENDPOINT: ${OBS_ENDPOINT:-}
+      OBS_AK: ${OBS_AK:-}
+      OBS_SK: ${OBS_SK:-}
+      OBS_BUCKET: ${OBS_BUCKET:-}
+      OBS_REGION: ${OBS_REGION:-cn-north-4}
+      OBS_PREFIX: ${OBS_PREFIX:-uav-its}
+      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
+      LLM_ENABLED: ${LLM_ENABLED:-false}
+      LLM_BASE_URL: ${LLM_BASE_URL:-https://api.deepseek.com/v1}
+      LLM_API_KEY: ${LLM_API_KEY:-}
+      LLM_MODEL: ${LLM_MODEL:-deepseek-flash}
+      LLM_TIMEOUT_SECONDS: ${LLM_TIMEOUT_SECONDS:-40}
+      LLM_VISION_ENABLED: ${LLM_VISION_ENABLED:-false}
+      LLM_VISION_BASE_URL: ${LLM_VISION_BASE_URL:-}
+      LLM_VISION_API_KEY: ${LLM_VISION_API_KEY:-}
+      LLM_VISION_MODEL: ${LLM_VISION_MODEL:-glm-4v}
+      VLM_TIMEOUT_SECONDS: ${VLM_TIMEOUT_SECONDS:-8}
+      VLM_ROI_TOKEN_LIMIT: ${VLM_ROI_TOKEN_LIMIT:-1500}
+      VLM_ROI_MAX_SIDE: ${VLM_ROI_MAX_SIDE:-768}
+      VLM_SCREEN_MAX_FRAMES: ${VLM_SCREEN_MAX_FRAMES:-60}
+      VLM_SCREEN_INTERVAL_SECONDS: ${VLM_SCREEN_INTERVAL_SECONDS:-2.0}
+      VLM_REVIEW_CONF_MIN: ${VLM_REVIEW_CONF_MIN:-0.25}
+      VLM_REVIEW_CONF_MAX: ${VLM_REVIEW_CONF_MAX:-0.5}
+      VLM_CACHE_TTL_DAYS: ${VLM_CACHE_TTL_DAYS:-7}
+      HARD_EXAMPLE_RETRAIN_THRESHOLD: ${HARD_EXAMPLE_RETRAIN_THRESHOLD:-50}
+      TZ: Asia/Shanghai
+    volumes: &backend_volumes
+      - uav_uploads:/app/uploads
+      - uav_private_videos:/app/private_uploads
+      - ./backend/knowledge:/app/knowledge:ro
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:9000/api/health/ready', timeout=3).close()"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+
+  video-worker:
+    build: *backend_build
+    command: ["python", "-m", "app.video_worker"]
+    restart: on-failure
+    stop_grace_period: 40s
+    depends_on:
+      backend:
+        condition: service_healthy
+      ai-service:
+        condition: service_started
+    environment:
+      <<: *backend_env
+      DEEPSEEK_API_KEY: ""
+      LLM_API_KEY: ""
+      LLM_VISION_ENABLED: "false"
+      LLM_VISION_API_KEY: ""
+    volumes: *backend_volumes
+
+  ai-service:
+    build:
+      context: .
+      dockerfile: deploy/Dockerfile.ai
+    container_name: uav-its-ai
+    restart: unless-stopped
+    environment:
+      DETECTION_PROFILE: ${DETECTION_PROFILE:-enhanced}
+      TZ: Asia/Shanghai
+    volumes:
+      # 权重不进镜像：把训练好的 .onnx 放到 ./weights/ 下再启动
+      # 缺失权重时 /detect 返回 503（"模型未加载"），不会伪造结果
+      - ./weights:/app/weights:ro
+
+  frontend:
+    build:
+      context: .
+      dockerfile: deploy/Dockerfile.frontend
+    container_name: uav-its-frontend
+    restart: unless-stopped
+    depends_on:
+      - backend
+      - ai-service
+    environment:
+      TZ: Asia/Shanghai
+    ports:
+      - "${HTTP_PORT:-80}:80"
+      - "${HTTPS_PORT:-443}:443"
+    volumes:
+      # 证书目录：fullchain.pem + privkey.pem 齐全时容器自动切 HTTPS 模式，私钥不入版本库
+      - ./deploy/certs:/etc/nginx/tls:ro
+      # certbot webroot 续期（http-01）共用同一目录挂载点
+      - ./deploy/certs/acme-challenge:/var/www/certbot:ro
+
+volumes:
+  mysql_data:
+  uav_uploads:
+  uav_private_videos:

@@ -1,0 +1,5 @@
+# Install a CUDA-enabled PyTorch build appropriate for the workstation first.
+numpy==1.26.4
+ultralytics==8.4.215
+onnx==1.17.0
+onnxslim==0.1.75
