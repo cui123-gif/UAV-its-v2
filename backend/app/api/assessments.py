@@ -46,31 +46,37 @@ def get_assessment(pk: int, db: Session = Depends(get_db), _u=Depends(get_curren
     return data
 
 
-@router.post("/generate/{detection_id}")
-def generate(detection_id: int, request: Request, db: Session = Depends(get_db),
-             user=Depends(require_perm("detect:trigger"))):
-    """对检测结果生成评估（检测完成后由操作员触发，或复核通过后自动生成）。"""
+def lock_assessable_detection(db: Session, detection_id: int, role: str) -> Detection:
+    """普通评估和草稿共用复核状态及视频重试保护。"""
     try:
         d = lock_detection_for_downstream(db, detection_id)
     except ProtectedVideoResultsError as exc:
         raise HTTPException(409, str(exc)) from exc
     if not d:
         raise HTTPException(404, "检测结果不存在")
-    res = assess_service.evaluate(d)
-    a = db.query(Assessment).filter(Assessment.detection_id == detection_id).first()
+    if d.submission_status != "legacy" and (role != "decision" or d.submission_status != "submitted"
+                                             or d.review_status not in ("confirmed", "modified")):
+        raise HTTPException(409, "新检测须由复核人员确认后交决策人员评估")
+    if d.review_status in ("false_positive", "rejected"):
+        raise HTTPException(409, "已驳回或误报的检测不能评估")
+    return d
+
+
+@router.post("/generate/{detection_id}")
+def generate(detection_id: int, request: Request, db: Session = Depends(get_db),
+             user=Depends(get_current_user)):
+    if user.role not in ("decision", "operator", "admin"):
+        raise HTTPException(403, "无评估生成权限")
+    d = lock_assessable_detection(db, detection_id, user.role)
+    a = db.query(Assessment).filter_by(detection_id=detection_id).with_for_update().first()
+    if a and a.source == "manual":
+        raise HTTPException(409, "已人工审定，请在评估列表中调整")
     if not a:
         a = Assessment(detection_id=detection_id)
         db.add(a)
-    a.level = res["level"]
-    a.dimensions = json.dumps(res["dimensions"], ensure_ascii=False)
-    a.risk_index = res["risk_index"]
-    a.cause_analysis = res["cause_analysis"]
-    a.suggestion = res["suggestion"]
-    a.est_cost = res["est_cost"]
-    a.source = "auto"
-    d.level = res["level"]  # 评估定级回写初判等级
+    assess_service.apply_automatic_assessment(a, d)
     write_audit(db, user, "assessment:generate", f"detection#{detection_id}",
-                {"level": res["level"]}, request)
+                {"level": a.level}, request)
     return a.to_dict()
 
 
@@ -79,6 +85,18 @@ def manual_adjust(pk: int, body: ManualIn, request: Request, db: Session = Depen
                   user=Depends(require_perm("assessment:write"))):
     """决策人员人工修正评估结论（留痕）。"""
     a = db.get(Assessment, pk)
+    if not a:
+        raise HTTPException(404, "评估记录不存在")
+    try:
+        det = lock_detection_for_downstream(db, a.detection_id)
+    except ProtectedVideoResultsError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    if not det or det.review_status in ("rejected", "false_positive") or (
+        det.submission_status != "legacy" and (det.submission_status != "submitted"
+                                               or det.review_status not in ("confirmed", "modified"))
+    ):
+        raise HTTPException(409, "关联检测已失效，不能调整评估")
+    a = db.query(Assessment).filter_by(id=pk).populate_existing().with_for_update().first()
     if not a:
         raise HTTPException(404, "评估记录不存在")
     before = a.to_dict()
@@ -91,9 +109,7 @@ def manual_adjust(pk: int, body: ManualIn, request: Request, db: Session = Depen
         a.est_cost = body.est_cost
     a.source = "manual"
     a.assessor_id = user.id
-    det = db.get(Detection, a.detection_id)
-    if det:
-        det.level = body.level
+    det.level = body.level
     write_audit(db, user, "assessment:manual", f"assessment#{pk}",
                 {"before_level": before["level"], "after_level": body.level}, request)
     return a.to_dict()

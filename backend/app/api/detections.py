@@ -106,6 +106,10 @@ def list_detections(task_id: int | None = None, image_id: int | None = None,
     if min_conf is not None and max_conf is not None and min_conf > max_conf:
         raise HTTPException(400, "最低置信度不能大于最高置信度")
     q = db.query(Detection)
+    if _u.role == "reviewer":
+        q = q.filter(Detection.submission_status.in_(("legacy", "submitted")))
+    elif _u.role == "decision":
+        q = q.filter(Detection.review_status.in_(("confirmed", "modified")))
     if task_id:
         q = q.filter(Detection.task_id == task_id)
     if image_id:
@@ -123,8 +127,11 @@ def list_detections(task_id: int | None = None, image_id: int | None = None,
             q = q.filter(Task.route_id == route_id)
     if level:
         q = q.filter(Detection.level == level)
-    if review_status:
-        q = q.filter(Detection.review_status == review_status)
+    if review_status in ("draft", "returned"):
+        q = q.filter(Detection.submission_status == review_status)
+    elif review_status:
+        q = q.filter(Detection.review_status == review_status,
+                     Detection.submission_status.in_(("legacy", "submitted")))
     if cls:
         q = q.filter(Detection.cls == cls)
     if min_conf is not None:
@@ -143,6 +150,10 @@ def list_detections(task_id: int | None = None, image_id: int | None = None,
 @router.get("/{pk}")
 def get_detection(pk: int, db: Session = Depends(get_db), _u=Depends(get_current_user)):
     detection = _detection_or_404(db, pk)
+    if _u.role == "reviewer" and detection.submission_status not in ("legacy", "submitted"):
+        raise HTTPException(404, "结果尚未提交复核")
+    if _u.role == "decision" and detection.review_status not in ("confirmed", "modified"):
+        raise HTTPException(404, "结果尚未完成人工复核")
     payload = detection_payloads(db, [detection])[0]
     payload["reviews"] = [item.to_dict() for item in db.query(Review).filter(
         Review.detection_id == pk).order_by(Review.id).all()]
@@ -160,9 +171,20 @@ def get_detection(pk: int, db: Session = Depends(get_db), _u=Depends(get_current
 def detect_image(image_id: int, request: Request, conf: OptionalConfidence = None,
                  iou: OptionalConfidence = None,
                  db: Session = Depends(get_db), user=Depends(require_perm("detect:trigger"))):
-    img = db.get(Image, image_id)
+    img = db.query(Image).filter_by(id=image_id).with_for_update().first()
     if not img:
         raise HTTPException(404, "影像不存在")
+    db.query(Detection).filter_by(image_id=image_id).with_for_update().all()
+    from app.models import ReviewSubmission, MaintenanceManual
+    from app.services.submission_protection import image_in_submission
+    if db.query(MaintenanceManual.id).join(Detection, Detection.id == MaintenanceManual.detection_id).filter(
+        Detection.image_id == img.id).first():
+        raise HTTPException(409, "已有养护手册的证据不可重新检测")
+    if image_in_submission(db, img.id):
+        raise HTTPException(409, "已提交的证据不可重新检测，请上传补充影像")
+    if db.query(Detection.id).filter(Detection.image_id == img.id,
+            Detection.submission_status.in_(("submitted", "returned"))).first() or db.query(ReviewSubmission.id).filter_by(scope="image", scope_id=img.id).first():
+        raise HTTPException(409, "已提交的证据不可重新检测，请上传补充影像")
     if img.format == "MP4":
         raise HTTPException(400, "视频暂不支持逐帧推理（当前仅处理 JPEG/TIFF）")
     conf, iou = detect_thresholds(db, conf, iou)

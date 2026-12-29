@@ -10,4 +10,5 @@ config.global.stubs = {
 afterEach(() => {
   vi.restoreAllMocks()
   localStorage.clear()
+  sessionStorage.clear()
 })

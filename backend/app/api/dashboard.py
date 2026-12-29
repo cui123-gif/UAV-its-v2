@@ -4,7 +4,7 @@
 """
 from datetime import date, datetime, timedelta
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 from sqlalchemy import desc, func
 from sqlalchemy.orm import Session
 
@@ -14,7 +14,7 @@ from app.core.deps import get_current_user
 from app.db import get_db
 from app.models import (
     Assessment, AuditLog, Detection, Device, Image, OrderEvent, Road, Task,
-    User, WorkOrder,
+    User, WorkOrder, ReviewSubmission, MaintenanceManual,
 )
 from app.services import ai_client
 
@@ -33,6 +33,60 @@ def build_daily_series(rows: list[tuple], end: date, days: int = 7) -> dict:
         "labels": [day.strftime("%m-%d") for day in dates],
         "values": [counts.get(day, 0) for day in dates], "unit": "项",
     }
+
+
+def _day_counts(rows: list[tuple]) -> dict[date, int]:
+    counts: dict[date, int] = {}
+    for raw_day, count in rows:
+        try:
+            day = raw_day if isinstance(raw_day, date) else date.fromisoformat(str(raw_day)[:10])
+        except (TypeError, ValueError):
+            continue
+        counts[day] = int(count)
+    return counts
+
+
+def build_workload_series(completed_rows: list[tuple], image_rows: list[tuple],
+                          detection_rows: list[tuple], order_rows: list[tuple],
+                          end: date, days: int = 14) -> list[dict]:
+    """按日工作量：只统计真实发生时间，缺失日期补 0，不做任何估算。"""
+    completed = _day_counts(completed_rows)
+    images = _day_counts(image_rows)
+    detections = _day_counts(detection_rows)
+    orders = _day_counts(order_rows)
+    dates = [end - timedelta(days=offset) for offset in range(days - 1, -1, -1)]
+    series = []
+    for day in dates:
+        row = {
+            "date": day.isoformat(), "label": day.strftime("%m-%d"),
+            "completed_tasks": completed.get(day, 0),
+            "images": images.get(day, 0),
+            "detections": detections.get(day, 0),
+            "orders": orders.get(day, 0),
+        }
+        row["total"] = row["completed_tasks"] + row["images"] + row["detections"] + row["orders"]
+        series.append(row)
+    return series
+
+
+def workload_rows(db: Session, end: date, days: int = 14) -> list[dict]:
+    start = end - timedelta(days=days - 1)
+    start_dt = datetime.combine(start, datetime.min.time())
+    end_dt = datetime.combine(end + timedelta(days=1), datetime.min.time())
+    completed = db.query(func.date(Task.ended_at), func.count(Task.id)).filter(
+        Task.status == "completed", Task.ended_at.isnot(None),
+        Task.ended_at >= start_dt, Task.ended_at < end_dt,
+    ).group_by(func.date(Task.ended_at)).all()
+    images = db.query(func.date(Image.created_at), func.count(Image.id)).filter(
+        Image.created_at >= start_dt, Image.created_at < end_dt,
+    ).group_by(func.date(Image.created_at)).all()
+    detections = db.query(func.date(Detection.created_at), func.count(Detection.id)).filter(
+        Detection.created_at >= start_dt, Detection.created_at < end_dt,
+    ).group_by(func.date(Detection.created_at)).all()
+    orders = db.query(func.date(WorkOrder.created_at), func.count(WorkOrder.id)).filter(
+        WorkOrder.created_at >= start_dt, WorkOrder.created_at < end_dt,
+    ).group_by(func.date(WorkOrder.created_at)).all()
+    return build_workload_series(completed, images, detections, orders, end, days)
 
 
 @router.get("/todos")
@@ -54,38 +108,70 @@ def todos(db: Session = Depends(get_db), user=Depends(get_current_user)):
                           "count": 1, "link": f"/tasks/{t.id}",
                           "hint": f"进度 {t.progress_percent or 0}%"
                                   + (f" · 断点航点 {t.checkpoint_waypoint}" if t.checkpoint_waypoint else "")})
+        drafts = db.query(Detection).filter(Detection.submission_status.in_(("draft", "returned"))).count()
+        if drafts:
+            items.append({"type": "review_submit", "title": "待提交或退回复核结果", "count": drafts,
+                          "link": "/detections"})
         if undetected:
             items.append({"type": "image_undetected", "title": "待检测影像", "count": undetected,
                           "link": "/images"})
 
     elif user.role == "reviewer":
+        plan_pending = db.query(Detection).filter(
+            Detection.review_status.in_(("confirmed", "modified")),
+            Detection.submission_status.in_(("submitted", "legacy")),
+            ~db.query(MaintenanceManual.id).join(WorkOrder, WorkOrder.id == MaintenanceManual.order_id).filter(
+                MaintenanceManual.detection_id == Detection.id, WorkOrder.status != "rejected").exists(),
+            ~db.query(WorkOrder.id).filter(WorkOrder.detection_id == Detection.id,
+                WorkOrder.status.notin_(("pending", "rejected"))).exists()
+        ).count()
+        if plan_pending:
+            items.append({"type":"manual_pending", "title":"待编制或递交养护手册",
+                          "count":plan_pending, "link":"/maintenance-manuals"})
+        empty = db.query(ReviewSubmission).filter_by(detection_ids="[]", empty_reviewed_at=None).count()
+        if empty:
+            items.append({"type": "review_empty", "title": "无病害待核实", "count": empty,
+                          "link": "/review-submissions"})
         pend = db.query(func.count(Detection.id)).filter(
-            Detection.review_status == "pending").scalar() or 0
+            Detection.submission_status.in_(("submitted", "legacy")), Detection.review_status == "pending").scalar() or 0
         if pend:
             items.append({"type": "review_pending", "title": "待复核检测结果", "count": pend,
                           "link": "/review"})
         urgent = db.query(func.count(Detection.id)).filter(
-            Detection.review_status == "pending", Detection.level >= 3).scalar() or 0
+            Detection.submission_status.in_(("submitted", "legacy")), Detection.review_status == "pending", Detection.level >= 3).scalar() or 0
         if urgent:
             items.append({"type": "review_urgent", "title": "Ⅲ级及以上待复核", "count": urgent,
                           "link": "/review"})
 
     elif user.role == "decision":
-        pend = db.query(func.count(WorkOrder.id)).filter(
+        mine = db.query(WorkOrder).join(MaintenanceManual, MaintenanceManual.order_id == WorkOrder.id).filter(WorkOrder.assignee_id == user.id,
+                    WorkOrder.status.in_(("dispatched", "processing"))).count()
+        if mine:
+            items.append({"type":"my_maintenance", "title":"我的待修护任务", "count":mine,
+                          "link":"/orders?mine=1"})
+        pend = db.query(func.count(WorkOrder.id)).join(MaintenanceManual, MaintenanceManual.order_id == WorkOrder.id).filter(
             WorkOrder.status == "pending").scalar() or 0
-        overdue = db.query(func.count(WorkOrder.id)).filter(
-            WorkOrder.deadline < today, WorkOrder.status.notin_(["closed", "done"])
+        overdue = db.query(func.count(WorkOrder.id)).join(MaintenanceManual, MaintenanceManual.order_id == WorkOrder.id).filter(
+            WorkOrder.deadline < today, WorkOrder.status.notin_(["closed", "done", "rejected"])
         ).scalar() or 0
-        high = db.query(func.count(Detection.id)).filter(
-            Detection.level >= 3, Detection.review_status.in_(["confirmed", "modified"])
-        ).scalar() or 0
+        for status, title in [("approved", "待派发工单"), ("dispatched", "待开始处置工单"),
+                              ("processing", "处置中待完工工单"), ("done", "待验收关闭")]:
+            count = db.query(WorkOrder).join(MaintenanceManual, MaintenanceManual.order_id == WorkOrder.id).filter(WorkOrder.status == status).count()
+            if count:
+                items.append({"type": f"order_{status}", "title": title, "count": count,
+                              "link": f"/orders?status={status}"})
+        open_tasks = db.query(func.count(func.distinct(Detection.task_id))).join(
+            WorkOrder, WorkOrder.detection_id == Detection.id
+        ).join(
+            MaintenanceManual, MaintenanceManual.order_id == WorkOrder.id
+        ).filter(WorkOrder.status.notin_(["closed", "rejected"])).scalar() or 0
+        if open_tasks:
+            items.append({"type": "task_open_loop", "title": "未闭环任务", "count": open_tasks,
+                          "link": "/orders"})
         if pend:
-            items.append({"type": "order_pending", "title": "待审批工单", "count": pend, "link": "/orders"})
+            items.append({"type": "order_pending", "title": "待审核养护清单", "count": pend, "link": "/orders?status=pending"})
         if overdue:
             items.append({"type": "order_overdue", "title": "超期未闭环工单", "count": overdue, "link": "/orders"})
-        if high:
-            items.append({"type": "hazard_high", "title": "Ⅲ/Ⅳ 级未处置病害", "count": high,
-                          "link": "/detections"})
 
     elif user.role == "admin":
         disabled = db.query(func.count(User.id)).filter(User.status == "disabled").scalar() or 0
@@ -112,7 +198,8 @@ def todos(db: Session = Depends(get_db), user=Depends(get_current_user)):
 
 
 @router.get("/stats")
-def stats(db: Session = Depends(get_db), user=Depends(get_current_user)):
+def stats(days: int = Query(14, ge=1, le=90),
+          db: Session = Depends(get_db), user=Depends(get_current_user)):
     cards: list[dict] = []
     tables: list[dict] = []
 
@@ -171,16 +258,16 @@ def stats(db: Session = Depends(get_db), user=Depends(get_current_user)):
 
     elif role == "reviewer":
         pend = db.query(func.count(Detection.id)).filter(
-            Detection.review_status == "pending").scalar() or 0
+            Detection.submission_status.in_(("submitted", "legacy")), Detection.review_status == "pending").scalar() or 0
         reviewed_count = db.query(func.count(Detection.id)).filter(
             Detection.review_status.in_(["confirmed", "modified", "rejected", "false_positive"])
         ).scalar() or 0
         card("待复核", pend, "点击右侧进入复核工作台", "warn" if pend else "ok")
         card("已复核", reviewed_count, "累计处理")
         card("Ⅲ/Ⅳ 级待复核", db.query(func.count(Detection.id)).filter(
-            Detection.review_status == "pending", Detection.level >= 3).scalar() or 0,
+            Detection.submission_status.in_(("submitted", "legacy")), Detection.review_status == "pending", Detection.level >= 3).scalar() or 0,
              "高危害优先", "danger")
-        rows = db.query(Detection).filter(Detection.review_status == "pending")\
+        rows = db.query(Detection).filter(Detection.submission_status.in_(("submitted", "legacy")), Detection.review_status == "pending")\
             .order_by(Detection.level.desc(), desc(Detection.id)).limit(10).all()
         tables.append({
             "title": "待复核队列（按危害等级降序）",
@@ -194,14 +281,16 @@ def stats(db: Session = Depends(get_db), user=Depends(get_current_user)):
         })
 
     elif role == "decision":
-        lv = dict(db.query(Detection.level, func.count(Detection.id)).group_by(Detection.level).all())
+        lv = dict(db.query(Detection.level, func.count(Detection.id)).filter(
+            Detection.review_status.in_(("confirmed", "modified"))
+        ).group_by(Detection.level).all())
         for l in (4, 3, 2, 1):
             card(f"{LEVELS[l]['code']}级（{LEVELS[l]['name']}）", lv.get(l, 0),
                  LEVELS[l]["action"], "danger" if l >= 3 else "")
         card("待审批工单", db.query(func.count(WorkOrder.id)).filter(
             WorkOrder.status == "pending").scalar() or 0)
         card("超期工单", db.query(func.count(WorkOrder.id)).filter(
-            WorkOrder.deadline < today, WorkOrder.status.notin_(["closed", "done"])
+            WorkOrder.deadline < today, WorkOrder.status.notin_(["closed", "done", "rejected"])
         ).scalar() or 0, "需立即跟进", "danger")
         rows = db.query(WorkOrder).order_by(desc(WorkOrder.id)).limit(10).all()
         tables.append({
@@ -233,7 +322,7 @@ def stats(db: Session = Depends(get_db), user=Depends(get_current_user)):
                       "ended_at": t.ended_at.strftime("%Y-%m-%d %H:%M") if t.ended_at else ""}
                      for t in rows],
             "empty_text": "暂无已完成任务",
-            "link": "/report",
+            "link": "/workload",
         })
 
     start = today - timedelta(days=6)
@@ -252,6 +341,7 @@ def stats(db: Session = Depends(get_db), user=Depends(get_current_user)):
         "cards": cards,
         "tables": tables,
         "trends": [build_daily_series(daily_rows, today)],
+        "daily_workload": workload_rows(db, today, days),
         "distributions": [{
             "key": "risk_levels", "name": "最终评估等级",
             "items": [{"label": f"{LEVELS[level]['code']}级", "value": risk_counts.get(level, 0)}

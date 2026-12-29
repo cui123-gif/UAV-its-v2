@@ -3,18 +3,16 @@
 无权重时 ai-client 抛 503，本层记录失败状态但不伪造结果。
 """
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from contextvars import copy_context
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
-from app.core.constants import CATEGORIES, CLS_BASE_LEVEL
+from app.core.constants import CLS_BASE_LEVEL, CLS_CATEGORIES
 from app.models import Detection, Image, ModelVersion, Task
 from app.services import ai_client
 
 settings = get_settings()
 MAX_WORKERS = 8
-
-CLS_TO_KEY = {v["cls"]: k for k, v in CATEGORIES.items()}
-
 
 def save_detections(db: Session, image: Image, raw: list[dict], *, commit: bool = True) -> list[Detection]:
     """把 ai-service 返回的原始结果落库（主线程调用，避免多线程共享会话）。"""
@@ -27,8 +25,6 @@ def save_detections(db: Session, image: Image, raw: list[dict], *, commit: bool 
     saved: list[Detection] = []
     for d in raw:
         cls = d.get("cls", "")
-        key = CLS_TO_KEY.get(cls)
-        cat = CATEGORIES.get(key, {}).get("category") if key else None
         bbox = d.get("bbox") or [0, 0, 0, 0]
         det = Detection(
             image_id=image.id,
@@ -36,13 +32,13 @@ def save_detections(db: Session, image: Image, raw: list[dict], *, commit: bool 
             model_version_id=versions.get(d.get("model_sha256")),
             source_model_id=d.get("model_id"),
             source_model_sha256=d.get("model_sha256"),
-            category=cat,
+            category=CLS_CATEGORIES.get(cls),
             cls=cls,
             conf=d.get("conf"),
             bbox_x=bbox[0], bbox_y=bbox[1], bbox_w=bbox[2], bbox_h=bbox[3],
             area_ratio=(bbox[2] * bbox[3]) if len(bbox) == 4 else None,
             level=CLS_BASE_LEVEL.get(cls, 2),
-            review_status="pending",
+            review_status="pending", submission_status="draft",
             suspect=1 if d.get("suspect") else 0,
         )
         db.add(det)
@@ -80,7 +76,7 @@ def detect_batch(db: Session, task: Task, conf: float | None = None, iou: float 
             str(settings.upload_path / img.storage_path), conf=conf, iou=iou)
 
     with ThreadPoolExecutor(max_workers=MAX_WORKERS) as pool:
-        futures = {pool.submit(work, img): img for img in images}
+        futures = {pool.submit(copy_context().run, work, img): img for img in images}
         for fu in as_completed(futures):
             try:
                 img_id, raw = fu.result()

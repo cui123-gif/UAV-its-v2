@@ -1,4 +1,6 @@
 <template>
+  <main class="system-page">
+    <SystemPageHeader index="04" title="操作审计" description="按动作和处理结果追溯系统操作，定位失败事件与权限拒绝记录。" :badge="`匹配 ${total} 条记录`" />
   <div class="page-card">
     <div class="toolbar">
       <el-input v-model="action" placeholder="按动作过滤，如 login / task:start" clearable
@@ -19,7 +21,7 @@
       <el-table-column prop="ip" label="IP" width="130" />
       <el-table-column label="结果" width="80">
         <template #default="{ row }">
-          <el-tag :type="row.result === 'success' ? 'success' : 'danger'" size="small">{{ row.result }}</el-tag>
+          <el-tag :type="row.result === 'success' ? 'success' : row.result === 'denied' ? 'warning' : 'danger'" size="small">{{ resultLabel(row.result) }}</el-tag>
         </template>
       </el-table-column>
       <el-table-column label="详情" min-width="220" show-overflow-tooltip>
@@ -34,6 +36,7 @@
                      @current-change="load" @size-change="reloadFirstPage" />
     </div>
   </div>
+  </main>
 </template>
 
 <script setup>
@@ -41,6 +44,7 @@ import { onMounted, ref } from 'vue'
 import { Refresh } from '@element-plus/icons-vue'
 import { systemApi } from '@/api/business'
 import { DEFAULT_PAGE_SIZE, PAGE_SIZE_OPTIONS, normalizeListResponse } from '@/utils/pagination'
+import SystemPageHeader from '@/components/system/SystemPageHeader.vue'
 
 const rows = ref([])
 const action = ref('')
@@ -49,6 +53,7 @@ const total = ref(0)
 const page = ref(1)
 const pageSize = ref(DEFAULT_PAGE_SIZE)
 const loading = ref(false)
+const resultLabel = (value) => ({ success: '成功', failure: '失败', denied: '权限拒绝' })[value] || value
 
 async function load() {
   loading.value = true

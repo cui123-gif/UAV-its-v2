@@ -82,7 +82,6 @@
         </el-select>
         <div class="route-side__tools">
           <el-button v-if="canWrite" type="primary" :icon="MapLocation" @click="openPlanner()">在地图上规划航线</el-button>
-          <el-button :icon="OfficeBuilding" @click="router.push('/map')">地图看板</el-button>
         </div>
 
         <div v-if="loadError" class="crud-error">
@@ -123,7 +122,6 @@
             </div>
             <div class="route-detail__actions">
               <el-button v-if="canWrite" size="small" :icon="MapLocation" @click="openPlanner(activeRoute)">规划航点</el-button>
-              <el-button size="small" :icon="OfficeBuilding" @click="viewOnMap(activeRoute)">查看地图</el-button>
               <el-button v-if="canWrite" size="small" :icon="Edit" @click="openForm(activeRoute)">编辑</el-button>
               <el-button v-if="canWrite" size="small" type="danger" plain :icon="Delete" @click="onDelete(activeRoute)">删除</el-button>
             </div>
@@ -227,9 +225,9 @@
 
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Delete, Edit, MapLocation, OfficeBuilding, Plus, Refresh } from '@element-plus/icons-vue'
+import { Delete, Edit, MapLocation, Plus, Refresh } from '@element-plus/icons-vue'
 import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
 import { prepareCrudPayload } from '@/components/crudForm'
@@ -239,7 +237,6 @@ import { useAuthStore } from '@/stores/auth'
 
 const auth = useAuthStore()
 const canWrite = computed(() => auth.can('base:write'))
-const router = useRouter()
 const currentRoute = useRoute()
 
 const routes = ref([])
@@ -527,6 +524,14 @@ watch(roadFilter, () => {
   }
 })
 
+watch(() => currentRoute.query?.selected, (value) => {
+  const selected = Number(value)
+  if (Number.isInteger(selected) && routes.value.some((item) => item.id === selected)) {
+    roadFilter.value = null
+    activeId.value = selected
+  }
+})
+
 onMounted(async () => {
   map = L.map(mapEl.value, { zoomControl: true }).setView([25.04, 102.71], 11)
   L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', {
@@ -537,6 +542,8 @@ onMounted(async () => {
   mapReady = true
 
   await Promise.all([loadRoads(), load()])
+  const selected = Number(currentRoute.query?.selected)
+  if (Number.isInteger(selected) && routes.value.some((item) => item.id === selected)) activeId.value = selected
   await nextTick()
   map?.invalidateSize()
 
@@ -569,9 +576,6 @@ async function onSaved(saved) {
   if (savedId !== null && savedId !== undefined) activeId.value = savedId
 }
 
-function viewOnMap(row) {
-  router.push({ path: '/map', query: { route: row.id } })
-}
 </script>
 
 <style scoped>

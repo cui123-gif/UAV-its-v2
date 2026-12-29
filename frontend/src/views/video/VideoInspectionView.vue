@@ -10,7 +10,7 @@
         <span class="vh-rings"><i /><i /></span>
         <span class="vh-ticks" />
       </div>
-      <div><span>REAL FLIGHT VIDEO ANALYSIS</span><h1>无人机视频智能检测</h1><p>上传真实飞行录像或巡检图片，支持重复检测；阳性结果同步至影像管理、检测结果和复核工作台。</p></div>
+      <div><span>REAL FLIGHT VIDEO ANALYSIS</span><h1>无人机视频智能检测</h1><p>上传真实飞行录像或巡检图片，支持重复检测；检测完成后由巡检人员主动提交复核。</p></div>
       <div class="video-heading__link"><i /> 原始文件私有存储 <b>MODEL PIPELINE</b></div>
     </header>
     <p class="video-model-notice">视频逐帧检测并关联目标。跟踪编号可在带框视频、关键帧和病害明细中核对。</p>
@@ -52,6 +52,10 @@
         </div>
 
         <section v-if="detail" class="result-dest">
+          <div v-if="auth.can('review:submit') && detail.status === 'completed'" class="toolbar">
+            <el-button type="primary" :loading="publishing" @click="publishVideo">提交本次视频巡检结果</el-button>
+            <el-input v-model="submissionNote" placeholder="退回重提时填写补充说明" maxlength="500" />
+          </div>
           <div class="section-title"><span>结果去向</span><b data-testid="dest-scope">{{ detail.filename }}</b></div>
           <ul>
             <li><button v-if="auth.can('review:write')" type="button" data-testid="dest-review" @click="router.push('/review')">复核进度</button><span data-testid="dest-review-value">{{ reviewProgressText }}</span></li>
@@ -79,7 +83,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import { assessmentsApi, ordersApi, tasksApi, videoInspectionsApi } from '@/api/business'
+import { assessmentsApi, ordersApi, tasksApi, videoInspectionsApi, reviewsApi } from '@/api/business'
 import { useAuthStore } from '@/stores/auth'
 import VideoJobCard from '@/components/video/VideoJobCard.vue'
 import DetectionFrameCard from '@/components/video/DetectionFrameCard.vue'
@@ -87,6 +91,18 @@ import DetectionTimeline from '@/components/video/DetectionTimeline.vue'
 
 const auth = useAuthStore(); const route = useRoute(); const router = useRouter()
 const tasks = ref([]); const jobs = ref([]); const detail = ref(null)
+const publishing = ref(false)
+const submissionNote = ref('')
+async function publishVideo() {
+  if (publishing.value || detail.value?.status !== 'completed') return
+  publishing.value = true
+  try {
+    const result = await reviewsApi.submitResults({scope:'video', scope_id:detail.value.id, note:submissionNote.value})
+    ElMessage.success(result.already_submitted ? '本次结果已提交' : '巡检结果已提交复核')
+    submissionNote.value = ''
+    await reloadDetail()
+  } finally { publishing.value = false }
+}
 const selectedTaskId = ref(null); const sampleInterval = ref(2); const loading = ref(false); const detailError = ref(false); const listError = ref(false)
 const uploading = ref(false); const uploadProgress = ref(0); let poller; let disposed = false
 const videoUrl = ref(null)
@@ -170,13 +186,13 @@ const timingText = computed(() => {
   return parts.length ? parts.join(' · ') : '处理中，暂无预估'
 })
 function gotoTask() { if (linkedTaskId.value) router.push(`/tasks/${linkedTaskId.value}`) }
-function gotoRoute() { if (detailRoute.value?.id) router.push(`/map?route=${detailRoute.value.id}`) }
+function gotoRoute() { if (detailRoute.value?.id) router.push(`/routes?selected=${detailRoute.value.id}`) }
 
 /* ---- 结果去向：只用接口返回值，缺失即标注未知 ---- */
 const reviewProgressText = computed(() => {
   const summary = detail.value?.review_summary
   if (!summary) return '后端未返回复核统计'
-  return Object.keys(REVIEW_LABEL).map((key) => `${REVIEW_LABEL[key]} ${summary[key] ?? '-'}`).join(' · ')
+  return [ ...(summary.draft ? [`待提交 ${summary.draft}`] : []), ...(summary.returned ? [`待补充 ${summary.returned}`] : []), ...Object.keys(REVIEW_LABEL).map((key) => `${REVIEW_LABEL[key]} ${summary[key] ?? '-'}`)].join(' · ')
 })
 const orderCountText = computed(() => (detail.value?.order_count == null ? '后端未返回工单数' : `${detail.value.order_count} 单`))
 const detectionCountText = computed(() => (detail.value?.detection_count == null ? '后端未返回检出数' : `${detail.value.detection_count} 处`))

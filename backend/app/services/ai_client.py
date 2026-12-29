@@ -2,21 +2,45 @@
 
 无权重时 ai-service 返回 503，此处原样上抛为 HTTPException(503)，由前端明确提示，不做任何伪造兜底。
 """
+import logging
+from time import perf_counter
+
 import httpx
 from fastapi import HTTPException
 
 from app.core.config import get_settings
+from app.core.diagnostics import correlation_headers
 
 settings = get_settings()
 TIMEOUT = 30.0
+logger = logging.getLogger(__name__)
 
 
-def health() -> dict:
+def health(timeout: float = 5.0) -> dict:
     # Vision service is an internal/local hop. Never send it through a workstation proxy.
-    with httpx.Client(timeout=5.0, trust_env=False) as c:
+    with httpx.Client(timeout=timeout, trust_env=False) as c:
         r = c.get(f"{settings.ai_service_url}/health")
         r.raise_for_status()
         return r.json()
+
+
+def model_available() -> bool:
+    try:
+        return health(timeout=2.0).get("model_loaded") is True
+    except (httpx.HTTPError, ValueError):
+        return False
+
+
+def _post_inference(client: httpx.Client, route: str, **kwargs) -> httpx.Response:
+    started = perf_counter()
+    status = 503
+    try:
+        response = client.post(f"{settings.ai_service_url}{route}", headers=correlation_headers(), **kwargs)
+        status = response.status_code
+        return response
+    finally:
+        logger.info("ai_inference", extra={"route": route, "status": status,
+                                          "duration_seconds": perf_counter() - started})
 
 
 def detect_image(storage_abs_path: str, conf: float | None = None, iou: float = 0.45) -> list[dict]:
@@ -34,7 +58,7 @@ def detect_jpeg(data: bytes, conf: float | None = None, iou: float = 0.45) -> li
     """Send an encoded video frame directly, without a temporary disk file."""
     try:
         with httpx.Client(timeout=TIMEOUT, trust_env=False) as c:
-            r = c.post(f"{settings.ai_service_url}/detect",
+            r = _post_inference(c, "/detect",
                        files={"file": ("frame.jpg", data, "image/jpeg")},
                        data=_threshold_params(conf, iou))
     except httpx.RequestError as e:
@@ -57,10 +81,10 @@ def detect_jpegs(frames: list[bytes], conf: float | None = None,
     try:
         if client is None:
             with video_client() as one_shot_client:
-                response = one_shot_client.post(f"{settings.ai_service_url}/detect-batch", files=files,
+                response = _post_inference(one_shot_client, "/detect-batch", files=files,
                                                 data=params)
         else:
-            response = client.post(f"{settings.ai_service_url}/detect-batch", files=files,
+            response = _post_inference(client, "/detect-batch", files=files,
                                    data=params)
     except httpx.RequestError as exc:
         raise HTTPException(503, f"AI 推理服务不可达：{exc}") from exc

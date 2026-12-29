@@ -82,7 +82,7 @@ rem ---------------- 4/5  start backend + ai-service ----------------
 echo.
 echo [4/5] Starting backend and ai-service ...
 
-start "UAV-ITS Backend :9000" /D "%BACKEND%" cmd /k ".venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 9000"
+start "UAV-ITS Backend :9000" /D "%BACKEND%" cmd /k ".venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 9000 --reload --reload-dir app"
 
 if exist "%ROOT%.training-venv\Scripts\python.exe" (
     set "AIPY=..\.training-venv\Scripts\python.exe"

@@ -20,7 +20,7 @@
       <div class="business-hero__count"><strong>{{ points.length }}</strong><span>地图点位</span></div>
     </header>
     <div class="toolbar map-toolbar">
-      <span class="map-attr">腾讯地图 · GCJ-02</span>
+      <span class="map-attr">Leaflet 卫星影像 · WGS-84</span>
       <div class="map-layers">
         <span>图层</span>
         <el-checkbox v-model="layers.roads">路段</el-checkbox>
@@ -32,12 +32,42 @@
       <el-button :icon="Refresh" @click="load">刷新</el-button>
     </div>
 
+    <div class="map-search-bar">
+      <div class="map-search-input-wrap">
+        <el-input
+          v-model="searchQuery"
+          clearable
+          placeholder="搜索地点、路段、航线或经纬度（如 25.04, 102.71）"
+          @keyup.enter="runSearch"
+          @clear="clearSearch"
+        />
+        <div v-if="searchOpen" class="map-search-results" role="listbox">
+          <button
+            v-for="item in searchResults"
+            :key="item.id"
+            type="button"
+            class="map-search-item"
+            @click="selectSearchResult(item)"
+          >
+            <span class="map-search-kind">{{ KIND_LABEL[item.kind] || '地点' }}</span>
+            <span class="map-search-main">
+              <strong>{{ item.label }}</strong>
+              <small>{{ item.detail }}</small>
+            </span>
+          </button>
+          <div v-if="searchNotice" class="map-search-notice">{{ searchNotice }}</div>
+        </div>
+      </div>
+      <el-button type="primary" :loading="searching" @click="runSearch">搜索</el-button>
+      <el-button v-if="searchMarker" size="small" @click="clearSearchMarker">清除定位</el-button>
+    </div>
+
     <div v-if="loadError" class="map-error">地图数据加载失败 <el-button link type="primary" @click="load">重试</el-button></div>
-    <div v-if="mapError" class="map-error" role="alert">{{ mapError }} <el-button v-if="canRetryMap" link type="primary" @click="initMap">重试</el-button></div>
+    <div v-if="mapError" class="map-error" role="alert">{{ mapError }} <el-button link type="primary" @click="initMap">重试</el-button></div>
     <div ref="mapEl" v-show="!mapError" class="map-canvas" />
     <p class="map-note">
       按危害等级着色：Ⅰ蓝 / Ⅱ黄 / Ⅲ橙 / Ⅳ红；航线为绿色实线，规划入口见「航线管理」。
-      影像与航线坐标以 WGS-84 保存，在腾讯地图上按 GCJ-02 显示。
+      影像与航线坐标以 WGS-84 保存，Leaflet 卫星底图直接使用原始坐标。
       病害点坐标取自真实影像 GPS，路段与航线几何取自台账数据，系统不生成任何模拟点位。
     </p>
 
@@ -51,11 +81,14 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Refresh } from '@element-plus/icons-vue'
 import { detectionsApi, roadsApi, routesApi } from '@/api/business'
-import { createTencentMap } from '@/utils/tencentMap'
+import { createImageryMap } from '@/utils/imageryMap'
+import { parseCoordinateQuery, searchLocalGeo, searchRemotePlaces } from './mapSearch'
 
 const COLOR = { 1: '#409eff', 2: '#e6a23c', 3: '#ff7a45', 4: '#f56c6c' }
 const ROAD_COLOR = '#1a73e8'
 const ROUTE_COLOR = '#20dfa1'
+const SEARCH_COLOR = '#35d6ff'
+const KIND_LABEL = { coord: '坐标', road: '路段', route: '航线', detection: '病害', place: '地点' }
 
 const router = useRouter()
 const currentRoute = useRoute()
@@ -66,13 +99,20 @@ const lines = ref([])
 const routes = ref([])
 const loadError = ref(false)
 const mapError = ref('')
-const canRetryMap = Boolean(import.meta.env.VITE_TENCENT_MAP_KEY?.trim())
+const searchQuery = ref('')
+const searchResults = ref([])
+const searchOpen = ref(false)
+const searching = ref(false)
+const searchNotice = ref('')
+const searchMarker = ref(null)
 
 let map = null
 let roadLayer = null
 let routeLayer = null
 let waypointLayer = null
 let pointLayer = null
+let searchLayer = null
+let searchAbort = null
 let disposed = false
 
 const asId = (value) => {
@@ -139,6 +179,11 @@ function routePopup(route) {
 const detectionPoint = ({ image }) => ({ lat: image.gps_lat, lng: image.gps_lng })
 const detectionPopup = (item) => `<b>${esc(item.cls_name || item.cls)}</b><br/>等级：${esc(item.level || '-')}<br/>
   置信度：${esc(item.conf ?? '-')}<br/><img src="${esc(item.image.url)}" alt="" style="width:120px;margin-top:6px;border-radius:4px" />`
+const searchPopup = (marker) => `<div>
+  <span style="${popupStyle(true)}">${esc(marker.label)}</span>
+  <span style="${popupStyle()}">${esc(marker.detail)}</span>
+  <span style="${popupStyle()}">坐标：${marker.point.lat.toFixed(5)}, ${marker.point.lng.toFixed(5)}</span>
+</div>`
 
 function applyFocus() {
   const route = focusedRoute.value
@@ -153,6 +198,8 @@ function applyFocus() {
       map.fit([detectionPoint(detection)], 15)
       if (layers.detections) map.openPopup(detectionPoint(detection), detectionPopup(detection))
     }
+  } else if (searchMarker.value) {
+    map.fit([searchMarker.value.point], 15)
   } else {
     map.fit(points.value.map(detectionPoint), 15)
   }
@@ -179,6 +226,15 @@ function render() {
     point: detectionPoint(item), color: COLOR[item.level] || '#409eff', size: dim ? 8 : 14,
     opacity: dim ? 0.45 : 1, popup: detectionPopup(item), title: item.cls_name || item.cls,
   })) : [])
+  searchLayer?.set(searchMarker.value ? [{
+    point: searchMarker.value.point,
+    color: SEARCH_COLOR,
+    size: 18,
+    selected: true,
+    label: '⌖',
+    title: searchMarker.value.label,
+    popup: searchPopup(searchMarker.value),
+  }] : [])
   applyFocus()
 }
 
@@ -201,13 +257,14 @@ async function load() {
 async function initMap() {
   mapError.value = ''
   try {
-    const instance = await createTencentMap(mapEl.value, { zoom: 11 })
+    const instance = createImageryMap(mapEl.value, { zoom: 11, center: { lat: 25.04, lng: 102.71 } })
     if (disposed) { instance.destroy(); return }
     map = instance
     roadLayer = map.makeLineLayer({ zIndex: 1 })
     routeLayer = map.makeLineLayer({ zIndex: 2 })
     waypointLayer = map.makePointLayer()
     pointLayer = map.makePointLayer()
+    searchLayer = map.makePointLayer()
     render()
   } catch (error) {
     map?.destroy()
@@ -220,6 +277,92 @@ function clearFocus() {
   router.replace({ query: {} })
 }
 
+async function runSearch() {
+  const query = searchQuery.value.trim()
+  searchAbort?.abort()
+  if (!query) {
+    searchResults.value = []
+    searchNotice.value = ''
+    searchOpen.value = false
+    return
+  }
+
+  const local = searchLocalGeo({
+    query,
+    roads: lines.value,
+    routes: routes.value,
+    detections: points.value,
+  })
+  searchResults.value = local
+  searchNotice.value = ''
+  searchOpen.value = true
+
+  if (parseCoordinateQuery(query) && local.length === 1) {
+    selectSearchResult(local[0])
+    return
+  }
+
+  const controller = new AbortController()
+  searchAbort = controller
+  searching.value = true
+  try {
+    const remote = await searchRemotePlaces(query, { signal: controller.signal })
+    if (controller.signal.aborted) return
+    const merged = [...local, ...remote]
+    searchResults.value = merged
+    if (!merged.length) {
+      searchNotice.value = '未找到匹配地点，可尝试更具体的地名或输入经纬度（如 25.04, 102.71）'
+    }
+  } catch (err) {
+    if (err?.name === 'AbortError') return
+    if (!local.length) {
+      searchNotice.value = '在线地点搜索暂不可用，可搜索本地路段/航线或输入经纬度'
+    }
+  } finally {
+    if (searchAbort === controller) {
+      searching.value = false
+    }
+  }
+}
+
+function selectSearchResult(item) {
+  searchOpen.value = false
+  searchNotice.value = ''
+  if (item.kind === 'road') {
+    searchMarker.value = null
+    router.replace({ query: { road: item.roadId } })
+  } else if (item.kind === 'route') {
+    searchMarker.value = null
+    router.replace({ query: { route: item.routeId } })
+  } else if (item.kind === 'detection') {
+    searchMarker.value = null
+    router.replace({ query: { detection: item.detectionId } })
+  } else if (item.point) {
+    if (hasFocus.value) router.replace({ query: {} })
+    searchMarker.value = { point: item.point, label: item.label, detail: item.detail }
+    render()
+    map?.openPopup(item.point, searchPopup(searchMarker.value))
+  }
+}
+
+function clearSearchMarker() {
+  searchMarker.value = null
+  render()
+}
+
+function clearSearch() {
+  searchAbort?.abort()
+  searching.value = false
+  searchQuery.value = ''
+  searchResults.value = []
+  searchNotice.value = ''
+  searchOpen.value = false
+  if (searchMarker.value) {
+    searchMarker.value = null
+    render()
+  }
+}
+
 onMounted(() => {
   initMap()
   load()
@@ -227,6 +370,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   disposed = true
+  searchAbort?.abort()
   map?.destroy()
   map = null
 })
@@ -234,12 +378,22 @@ onBeforeUnmount(() => {
 watch([focusRouteId, focusRoadId, focusDetectionId], render)
 watch(layers, render, { deep: true })
 
-defineExpose({ load, render, layers, points, lines, routes })
+defineExpose({ load, render, layers, points, lines, routes, runSearch, selectSearchResult, clearSearch })
 </script>
 
 <style scoped>
 .map-view{display:grid;gap:10px}
 .map-toolbar{align-items:center;margin-bottom:0}
+.map-search-bar{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.map-search-input-wrap{position:relative;flex:1;min-width:240px;max-width:520px}
+.map-search-results{position:absolute;left:0;right:0;top:calc(100% + 6px);z-index:1200;max-height:280px;overflow-y:auto;padding:4px;border:1px solid rgba(53,214,255,.35);border-radius:8px;background:#071b28;box-shadow:0 12px 28px rgba(0,0,0,.45)}
+.map-search-item{display:flex;align-items:center;gap:10px;width:100%;padding:8px 10px;border:0;border-radius:6px;background:transparent;color:#e6f4ff;text-align:left;cursor:pointer}
+.map-search-item:hover{background:rgba(53,214,255,.12)}
+.map-search-kind{flex-shrink:0;padding:2px 6px;border-radius:4px;background:rgba(53,214,255,.16);color:#35d6ff;font-size:11px}
+.map-search-main{display:grid;gap:2px;min-width:0}
+.map-search-main strong{font-size:12px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.map-search-main small{font-size:11px;color:#8cb0c7;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.map-search-notice{padding:8px 10px;font-size:12px;color:#9fc0d4}
 .map-layers{display:flex;align-items:center;gap:8px;padding:0 12px;border-left:1px solid rgba(46,156,213,.22);border-right:1px solid rgba(46,156,213,.22)}
 .map-layers span{font-size:10px;color:#7194aa;letter-spacing:1px}
 .map-focus{font-size:11px;color:#5fe0b8}

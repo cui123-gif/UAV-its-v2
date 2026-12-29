@@ -1,13 +1,18 @@
 """Asynchronous video sampling and positive disease-frame persistence."""
 import json
+import logging
 import tempfile
 from contextlib import nullcontext
+from contextvars import copy_context
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
+from time import perf_counter
 from typing import Callable
+from uuid import uuid4
 
 import cv2
+from sqlalchemy import func, update
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
@@ -24,6 +29,7 @@ from app.services.storage import save_generated_image
 from app.services.video_annotation import BoxTracker, draw_detections
 
 settings = get_settings()
+logger = logging.getLogger(__name__)
 VIDEO_EXECUTOR = ThreadPoolExecutor(max_workers=1, thread_name_prefix="video-inspection")
 IMAGE_MEDIA_FORMATS = {"JPEG", "PNG", "TIFF"}
 # 病害时段合并：相邻阳性帧间隔超过 3 个采样周期（且不少于 6 秒）即断段。
@@ -57,7 +63,25 @@ def lock_detection_for_downstream(db: Session, detection_id: int) -> Detection |
 
 
 def submit_video_job(job_id: int):
-    return VIDEO_EXECUTOR.submit(process_video_job, job_id)
+    if settings.video_worker_external:
+        return None  # The committed queued row is the worker's queue entry.
+    return VIDEO_EXECUTOR.submit(copy_context().run, process_video_job, job_id)
+
+
+def _lock_attempt(db: Session, job_id: int, started_at: datetime) -> bool:
+    # A locking read sees the current row even in MySQL REPEATABLE READ.
+    with db.no_autoflush:
+        return db.query(VideoInspectionJob.id).filter(
+            VideoInspectionJob.id == job_id,
+            VideoInspectionJob.status == "processing",
+            VideoInspectionJob.started_at == started_at,
+        ).with_for_update().first() is not None
+
+
+def _increment_image_count(db: Session, task_id: int) -> None:
+    db.execute(update(Task).where(Task.id == task_id).values(
+        image_count=func.coalesce(Task.image_count, 0) + 1,
+    ).execution_options(synchronize_session=False))
 
 
 def _video_path(job: VideoInspectionJob) -> Path:
@@ -203,7 +227,8 @@ def build_segments(job: VideoInspectionJob, frames: list[VideoJobFrame],
                     item["level"] = int(detection.level)
                 if current["max_level"] is None or detection.level > current["max_level"]:
                     current["max_level"] = int(detection.level)
-            current["_reviews"].add(detection.review_status)
+            status = getattr(detection, "submission_status", None)
+            current["_reviews"].add(status if status in ("draft", "returned") else detection.review_status)
             if detection.id in order_detection_ids:
                 current["_order_detections"] += 1
     out: list[dict] = []
@@ -297,13 +322,22 @@ def process_video_job(
     writer = None
     partial_video: Path | None = None
     uncommitted_image_path: Path | None = None
+    attempt = datetime.now().replace(microsecond=0)
+    processing_started = perf_counter()
+    claimed = 0
     try:
+        queue_clock = db.query(func.now()).scalar()
+        queued_at = db.query(VideoInspectionJob.updated_at).filter(
+            VideoInspectionJob.id == job_id,
+            VideoInspectionJob.status == "queued",
+        ).scalar()
         claimed = db.query(VideoInspectionJob).filter(
             VideoInspectionJob.id == job_id,
             VideoInspectionJob.status == "queued",
         ).update({
             VideoInspectionJob.status: "processing",
-            VideoInspectionJob.started_at: datetime.now(),
+            VideoInspectionJob.started_at: attempt,
+            VideoInspectionJob.updated_at: queue_clock,
             VideoInspectionJob.finished_at: None,
             VideoInspectionJob.error_message: None,
         }, synchronize_session=False)
@@ -313,6 +347,9 @@ def process_video_job(
         job = db.get(VideoInspectionJob, job_id)
         if not job:
             return
+        logger.info("video_started", extra={"job_id": job_id, "queue_seconds": max(
+            0, (queue_clock - (queued_at or queue_clock)).total_seconds(),
+        )})
         task = db.get(Task, job.task_id)
         if not task:
             raise RuntimeError("关联巡检任务不存在")
@@ -325,6 +362,8 @@ def process_video_job(
             raw = (detector or ai_client.detect_image)(
                 str(source_path), conf=conf, iou=iou,
             )
+            if not _lock_attempt(db, job_id, attempt):
+                return
             job.total_frames = 1
             job.sampled_frames = 1
             job.progress_percent = 100
@@ -345,7 +384,7 @@ def process_video_job(
                 db.add(VideoJobFrame(
                     job_id=job.id, image_id=image.id, frame_index=0, timestamp_ms=0,
                 ))
-                task.image_count = (task.image_count or 0) + 1
+                _increment_image_count(db, task.id)
                 job.positive_frames += 1
                 job.detection_count += len(saved)
                 result_ids.append(image.id)
@@ -354,6 +393,7 @@ def process_video_job(
             job.result_image_ids = json.dumps(result_ids)
             db.commit()
             uncommitted_image_path = None
+            logger.info("video_completed", extra={"job_id": job_id, "duration_seconds": perf_counter() - processing_started})
             return
         capture = cv2.VideoCapture(str(_video_path(job)))
         if not capture.isOpened():
@@ -365,8 +405,7 @@ def process_video_job(
         result_ids: list[int] = []
         tracker = BoxTracker()
         output_video = annotated_video_path(job)
-        partial_video = output_video.with_name(f"{output_video.stem}.partial.mp4")
-        partial_video.unlink(missing_ok=True)
+        partial_video = output_video.with_name(f"{output_video.stem}.{uuid4().hex}.partial.mp4")
         last_saved: list[dict] = []
 
         for frame_index, frame, jpeg, raw in _detected_frames(capture, detector, use_batch, conf, iou):
@@ -381,14 +420,22 @@ def process_video_job(
             is_sample = frame_index % interval_frames == 0 and job.sampled_frames < settings.video_max_sampled_frames
             if not is_sample:
                 if frame_index % 25 == 0:
+                    if not _lock_attempt(db, job_id, attempt):
+                        return
+                    job.updated_at = func.now()
                     db.commit()
                 continue
+            if not _lock_attempt(db, job_id, attempt):
+                return
             job.sampled_frames += 1
+            job.updated_at = func.now()
             db.commit()
             if not raw:
                 continue
             if _is_repeat_frame(raw, last_saved):
                 continue
+            if not _lock_attempt(db, job_id, attempt):
+                return
 
             height, width = frame.shape[:2]
             image = save_generated_image(
@@ -407,7 +454,7 @@ def process_video_job(
                 job_id=job.id, image_id=image.id, frame_index=frame_index,
                 timestamp_ms=int(frame_index / fps * 1000),
             ))
-            task.image_count = (task.image_count or 0) + 1
+            _increment_image_count(db, task.id)
             job.positive_frames += 1
             job.detection_count += len(saved)
             result_ids.append(image.id)
@@ -420,6 +467,8 @@ def process_video_job(
             raise RuntimeError("视频没有可读取的画面")
         writer.release()
         writer = None
+        if not _lock_attempt(db, job_id, attempt):
+            return
         partial_video.replace(output_video)
         partial_video = None
         job.status = "completed"
@@ -427,29 +476,34 @@ def process_video_job(
         job.finished_at = datetime.now()
         job.result_image_ids = json.dumps(result_ids)
         db.commit()
+        logger.info("video_completed", extra={"job_id": job_id, "duration_seconds": perf_counter() - processing_started})
     except Exception as exc:
         db.rollback()
         if writer is not None:
             writer.release()
             writer = None
-        if partial_video is not None:
-            partial_video.unlink(missing_ok=True)
         if uncommitted_image_path is not None:
             root = settings.upload_path.resolve()
             if uncommitted_image_path.is_relative_to(root):
                 uncommitted_image_path.unlink(missing_ok=True)
-        job = db.get(VideoInspectionJob, job_id)
-        if job:
+        if claimed == 1 and _lock_attempt(db, job_id, attempt):
+            job = db.get(VideoInspectionJob, job_id)
             job.status = "failed"
             job.error_message = str(exc)[:500]
             job.finished_at = datetime.now()
             db.commit()
+            logger.warning("video_failed", extra={"job_id": job_id, "duration_seconds": perf_counter() - processing_started,
+                                                  "error_type": type(exc).__name__})
     finally:
         if writer is not None:
             writer.release()
         if capture is not None:
             capture.release()
-        db.close()
+        try:
+            if partial_video is not None:
+                partial_video.unlink(missing_ok=True)
+        finally:
+            db.close()
 
 
 def cleanup_job_results(db: Session, job: VideoInspectionJob) -> None:
@@ -462,13 +516,16 @@ def cleanup_job_results(db: Session, job: VideoInspectionJob) -> None:
         Detection.image_id.in_(image_ids)
     ).order_by(Detection.id).with_for_update().all() if image_ids else []
     detection_ids = [row.id for row in detections]
+    from app.models import MaintenanceManual
     if detection_ids and (
-        db.query(Review.id).filter(Review.detection_id.in_(detection_ids)).first()
+        db.query(MaintenanceManual.id).filter(MaintenanceManual.detection_id.in_(detection_ids)).first()
+        or any(row.submission_status in ("submitted", "returned") for row in detections)
+        or db.query(Review.id).filter(Review.detection_id.in_(detection_ids)).first()
         or db.query(Assessment.id).filter(Assessment.detection_id.in_(detection_ids)).first()
         or db.query(WorkOrder.id).filter(WorkOrder.detection_id.in_(detection_ids)).first()
     ):
         raise ProtectedVideoResultsError("已有结果进入复核、评估或工单流程，禁止重试覆盖")
-    task = db.get(Task, job.task_id)
+    task = db.query(Task).filter_by(id=job.task_id).populate_existing().with_for_update().first()
     removed = 0
     root = settings.upload_path.resolve()
     for row in rows:
@@ -510,3 +567,19 @@ def recover_interrupted_jobs(db: Session) -> int:
     for job_id in queued_ids:
         submit_video_job(job_id)
     return len(interrupted) + len(queued_ids)
+
+
+def expire_stalled_video_jobs(db: Session, timeout_seconds: int) -> int:
+    """Return stalled jobs to the existing, protected retry flow."""
+    now = db.query(func.now()).scalar()
+    expired = db.query(VideoInspectionJob).filter(
+        VideoInspectionJob.status.in_(("processing", "retrying")),
+        VideoInspectionJob.updated_at < now - timedelta(seconds=timeout_seconds),
+    ).update({
+        VideoInspectionJob.status: "failed",
+        VideoInspectionJob.error_message: "视频任务处理超时，请通过任务详情重试",
+        VideoInspectionJob.finished_at: datetime.now(),
+        VideoInspectionJob.updated_at: now,
+    }, synchronize_session=False)
+    db.commit()
+    return expired

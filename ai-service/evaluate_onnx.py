@@ -31,6 +31,15 @@ def scores(counts):
     }
 
 
+def fbeta(counts, beta):
+    if not 0 < beta < float("inf"):
+        raise ValueError("beta must be finite and positive")
+    tp, fp, fn = (counts[key] for key in ("tp", "fp", "fn"))
+    numerator = (1 + beta ** 2) * tp
+    denominator = numerator + beta ** 2 * fn + fp
+    return numerator / denominator if denominator else 0.0
+
+
 def acceptance(name, metrics):
     if not metrics["support"]:
         return "untested"
@@ -41,7 +50,7 @@ def acceptance(name, metrics):
 
 
 def evaluate(model_path: Path, data_root: Path, size: int | None, conf: float = 0.25,
-             split: str = "test", thresholds: dict | None = None, calibrate: bool = False):
+             split: str = "test", thresholds: dict | None = None, calibrate: bool = False, beta: float = 1.0):
     if calibrate and split != "valid":
         raise ValueError("置信度阈值只能用验证集标定")
     options = ort.SessionOptions()
@@ -100,7 +109,7 @@ def evaluate(model_path: Path, data_root: Path, size: int | None, conf: float = 
             metrics = {limit: scores(result) for limit, result in results.items()}
             limit = max(metrics, key=lambda cutoff: (
                 cls in SRS_PRIORITY_CLASSES and acceptance(cls, metrics[cutoff]) == "pass",
-                metrics[cutoff]["f1"],
+                fbeta(results[cutoff], beta),
                 -abs(cutoff - conf),
             ))
             thresholds[cls] = limit
@@ -110,7 +119,7 @@ def evaluate(model_path: Path, data_root: Path, size: int | None, conf: float = 
     if split == "test":
         for cls, metrics in per_class.items():
             metrics["srs_acceptance"] = acceptance(cls, metrics)
-    return {"model": str(model_path), "images": len(images), "split": split, "input_size": size,
+    return {"calibration_beta": beta if calibrate else None, "model": str(model_path), "images": len(images), "split": split, "input_size": size,
             "conf": conf, "match_iou": 0.5, **scores(total), "counts": counts,
             "class_conf_thresholds": thresholds, "per_class": per_class}
 
@@ -127,10 +136,11 @@ if __name__ == "__main__":
     options = parser.add_mutually_exclusive_group()
     options.add_argument("--calibrate", action="store_true")
     options.add_argument("--thresholds", type=Path, help="Use class thresholds from a validation report.")
+    parser.add_argument("--beta", type=float, default=1.0, help="F-beta for validation calibration")
     args = parser.parse_args()
     thresholds = json.loads(args.thresholds.read_text(encoding="utf-8"))["class_conf_thresholds"] if args.thresholds else None
     result = json.dumps(evaluate(args.model, args.data, args.size, args.conf, args.split,
-                                 thresholds, args.calibrate), indent=2)
+                                 thresholds, args.calibrate, args.beta), indent=2)
     if args.output:
         args.output.write_text(result + "\n", encoding="utf-8")
     print(result)

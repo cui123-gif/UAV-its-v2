@@ -1,9 +1,16 @@
 <template>
+  <main class="system-page">
+    <SystemPageHeader index="01" title="用户与权限" description="维护五类岗位账号与访问身份。停用账号将立即吊销会话，角色变更会影响其可访问功能。" :badge="`已登记 ${total} 人`">
+      <template #actions><el-button type="primary" :icon="Plus" @click="openForm()">新增用户</el-button></template>
+    </SystemPageHeader>
   <div class="page-card">
     <div class="toolbar">
-      <el-button type="primary" :icon="Plus" @click="openForm()">新增用户</el-button>
+      <el-input v-model="keyword" clearable placeholder="搜索用户名或姓名" style="width:220px" @change="reloadFirstPage" />
       <el-select v-model="role" clearable placeholder="角色筛选" style="width:150px" @change="reloadFirstPage">
         <el-option v-for="r in roles" :key="r.code" :label="r.name" :value="r.code" />
+      </el-select>
+      <el-select v-model="status" clearable placeholder="账号状态" style="width:130px" @change="reloadFirstPage">
+        <el-option label="正常" value="active" /><el-option label="已停用" value="disabled" />
       </el-select>
       <el-button :icon="Refresh" @click="load">刷新</el-button>
       <span class="muted">仅系统管理员可管理用户；停用账号会立即吊销其会话</span>
@@ -66,6 +73,7 @@
       </template>
     </el-dialog>
   </div>
+  </main>
 </template>
 
 <script setup>
@@ -75,10 +83,13 @@ import { Plus, Refresh } from '@element-plus/icons-vue'
 import { usersApi } from '@/api'
 import { metaApi } from '@/api'
 import { DEFAULT_PAGE_SIZE, PAGE_SIZE_OPTIONS, normalizeListResponse } from '@/utils/pagination'
+import SystemPageHeader from '@/components/system/SystemPageHeader.vue'
 
 const rows = ref([])
 const roles = ref([])
 const role = ref('')
+const keyword = ref('')
+const status = ref('')
 const total = ref(0)
 const page = ref(1)
 const pageSize = ref(DEFAULT_PAGE_SIZE)
@@ -93,6 +104,8 @@ async function load() {
   try {
     const params = { page: page.value, page_size: pageSize.value }
     if (role.value) params.role = role.value
+    if (keyword.value.trim()) params.keyword = keyword.value.trim()
+    if (status.value) params.status = status.value
     const result = normalizeListResponse(await usersApi.list(params))
     rows.value = result.items
     total.value = result.total

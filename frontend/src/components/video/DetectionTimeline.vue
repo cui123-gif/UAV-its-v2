@@ -52,7 +52,7 @@ defineEmits(['seek', 'select-image'])
 
 const LEVEL_COLOR = { 1: '#409eff', 2: '#e6a23c', 3: '#ff7a45', 4: '#f56c6c' }
 const LEVEL_LABEL = { 1: 'Ⅰ级 轻微', 2: 'Ⅱ级 一般', 3: 'Ⅲ级 严重', 4: 'Ⅳ级 危急' }
-const REVIEW_LABEL = {
+const REVIEW_LABEL = { draft: '待提交复核', returned: '待补充巡检',
   pending: '待复核', mixed: '部分复核', confirmed: '已确认',
   modified: '已修正', rejected: '已驳回', false_positive: '误报',
 }

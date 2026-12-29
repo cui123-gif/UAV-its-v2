@@ -17,6 +17,8 @@ class LLMClient:
         self.settings = get_settings()
 
     def _post(self, payload: dict) -> dict:
+        if self.settings.llm_model == "deepseek-flash":
+            payload["thinking"] = {"type": "disabled"}
         endpoint = f"{self.settings.llm_base_url.rstrip('/')}/chat/completions"
         try:
             with httpx.Client(timeout=self.settings.llm_timeout_seconds) as client:
@@ -30,6 +32,8 @@ class LLMClient:
             raise LLMServiceError(503, "企业大模型服务暂不可达") from exc
         if response.status_code in {401, 403}:
             raise LLMServiceError(503, "企业大模型认证配置无效")
+        if response.status_code == 402:
+            raise LLMServiceError(503, "大模型账户余额不足，请联系管理员")
         if response.status_code == 429:
             raise LLMServiceError(429, "企业大模型请求繁忙，请稍后重试")
         if response.status_code >= 500:

@@ -3,9 +3,10 @@
 工单向上关联检测与评估（进而关联任务/路段/航线与视频帧），向下记录事件时间线。
 """
 from datetime import datetime
+import json
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import desc
 from sqlalchemy.orm import Session
 
@@ -13,7 +14,7 @@ from app.api.detections import detection_payloads
 from app.api.pagination import page_params, page_payload
 from app.core.deps import get_current_user, require_perm
 from app.db import get_db
-from app.models import Assessment, Detection, OrderEvent, Task, User, WorkOrder
+from app.models import Assessment, Detection, MaintenanceManual, OrderEvent, ReviewSubmission, Task, User, WorkOrder
 from app.services.audit import write_audit
 from app.services.params import threshold as param_threshold
 from app.services.video_inspection import ProtectedVideoResultsError, lock_detection_for_downstream
@@ -50,9 +51,12 @@ class OrderIn(BaseModel):
 
 class ActionIn(BaseModel):
     action: str
-    note: str | None = None
-    assignee_id: int | None = None
+    note: str | None = Field(default=None, max_length=500)
     actual_cost: float | None = None
+    manual_revision: int | None = None
+    assignee_id: int | None = None
+    assignee_unit: str | None = Field(default=None, max_length=100)
+    deadline: str | None = None
 
 
 def _deadline_of(value: str | None):
@@ -94,6 +98,12 @@ def _link_ids(db: Session, body: OrderIn) -> dict:
 
 def _require_review(db: Session, detection: Detection) -> None:
     """系统参数 level_review_required：达到该等级的高危病害必须先完成人工复核才能建单。"""
+    if detection.submission_status != "legacy" and (
+        detection.submission_status != "submitted" or detection.review_status not in ("confirmed", "modified")
+    ):
+        raise HTTPException(409, "检测结果须经提交并完成人工复核才能建单")
+    if detection.review_status in ("false_positive", "rejected"):
+        raise HTTPException(409, "已驳回或标为误报的检测不能建单")
     threshold = param_threshold(db, "level_review_required", 3)
     if detection.level is None or int(detection.level) < threshold:
         return
@@ -121,6 +131,46 @@ def _order_values(db: Session, body: OrderIn) -> dict:
     }
 
 
+def cycle_statuses(db: Session, task_ids: set[int]) -> dict[int, str]:
+    """An inspection closes only after review handoff and every repair order closes."""
+    if not task_ids:
+        return {}
+    tasks = {t.id: t for t in db.query(Task).filter(Task.id.in_(task_ids)).all()}
+    detections = db.query(Detection).filter(Detection.task_id.in_(task_ids)).all()
+    by_task = {task_id: [] for task_id in task_ids}
+    for detection in detections:
+        by_task[detection.task_id].append(detection)
+    valid_ids = {d.id for d in detections if d.review_status in ("confirmed", "modified")}
+    orders = db.query(WorkOrder).filter(WorkOrder.detection_id.in_(valid_ids)).all() if valid_ids else []
+    order_by_detection = {order.detection_id: order for order in orders if order.status != "rejected"}
+    manuals = db.query(MaintenanceManual).filter(MaintenanceManual.detection_id.in_(valid_ids),
+        MaintenanceManual.order_id.isnot(None)).all() if valid_ids else []
+    manual_by_detection = {manual.detection_id: manual for manual in manuals}
+    empty_confirmed = {s.scope_id for s in db.query(ReviewSubmission).filter(
+        ReviewSubmission.scope == "task", ReviewSubmission.scope_id.in_(task_ids),
+        ReviewSubmission.empty_reviewed_at.isnot(None)).all()}
+    result = {}
+    for task_id, task in tasks.items():
+        items = by_task[task_id]
+        if task.status != "completed":
+            result[task_id] = "inspection"
+        elif not items:
+            result[task_id] = "closed" if task_id in empty_confirmed else "review"
+        elif any(d.submission_status not in ("submitted", "legacy") or
+                 d.review_status not in ("confirmed", "modified", "rejected", "false_positive") for d in items):
+            result[task_id] = "review"
+        elif any(d.id not in manual_by_detection or d.id not in order_by_detection or
+                 manual_by_detection[d.id].order_id != order_by_detection[d.id].id
+                 for d in items if d.review_status in ("confirmed", "modified")):
+            result[task_id] = "handoff"
+        elif any(order_by_detection[d.id].status != "closed" for d in items
+                 if d.review_status in ("confirmed", "modified")):
+            result[task_id] = "repair"
+        else:
+            result[task_id] = "closed"
+    return result
+
+
 def order_payloads(db: Session, rows: list[WorkOrder]) -> list[dict]:
     """工单负载：补全派单人、病害位置（任务/路段/航线/视频帧）与评估等级。"""
     if not rows:
@@ -134,10 +184,14 @@ def order_payloads(db: Session, rows: list[WorkOrder]) -> list[dict]:
     detections = {item["id"]: item for item in detection_payloads(
         db, db.query(Detection).filter(Detection.id.in_(detection_ids)).all())}\
         if detection_ids else {}
+    cycles = cycle_statuses(db, {item["task_id"] for item in detections.values() if item.get("task_id")})
     assessment_ids = [row.assessment_id for row in rows if row.assessment_id]
     assessments = {a.id: a for a in (db.query(Assessment).filter(
         Assessment.id.in_(assessment_ids)).all() if assessment_ids else [])}
+    manuals = {m.order_id: m.id for m in db.query(MaintenanceManual).filter(
+        MaintenanceManual.order_id.in_([o.id for o in rows])).all()}
     for payload in payloads:
+        payload["manual_id"] = manuals.get(payload["id"])
         for key, attr in (("creator_name", "creator_id"), ("assignee_name", "assignee_id")):
             user = users.get(payload[attr])
             payload[key] = (user.real_name or user.username) if user else None
@@ -149,6 +203,7 @@ def order_payloads(db: Session, rows: list[WorkOrder]) -> list[dict]:
         payload["image_id"] = detection.get("image_id")
         payload["task_id"] = detection.get("task_id")
         payload["task_code"] = detection.get("task_code")
+        payload["cycle_status"] = cycles.get(detection.get("task_id"))
         payload["road_id"] = detection.get("road_id")
         payload["road_name"] = detection.get("road_name")
         payload["route_id"] = detection.get("route_id")
@@ -167,9 +222,11 @@ def order_payloads(db: Session, rows: list[WorkOrder]) -> list[dict]:
 def list_orders(status: str = "", overdue: bool = False, priority: str = "",
                 detection_id: int | None = None, task_id: int | None = None,
                 road_id: int | None = None, route_id: int | None = None,
-                mine: bool = False, params=Depends(page_params),
+                mine: bool = False, manual_only: bool = False, params=Depends(page_params),
                 db: Session = Depends(get_db), user=Depends(get_current_user)):
     q = db.query(WorkOrder)
+    if manual_only:
+        q = q.join(MaintenanceManual, MaintenanceManual.order_id == WorkOrder.id)
     if status:
         q = q.filter(WorkOrder.status == status)
     if priority:
@@ -190,7 +247,7 @@ def list_orders(status: str = "", overdue: bool = False, priority: str = "",
         q = q.filter(WorkOrder.assignee_id == user.id)
     if overdue:
         q = q.filter(WorkOrder.deadline < datetime.now().date(),
-                     WorkOrder.status.notin_(["closed", "done"]))
+                     WorkOrder.status.notin_(["closed", "done", "rejected"]))
     return page_payload(q.order_by(desc(WorkOrder.id)), params,
                         lambda rows: order_payloads(db, rows), legacy_limit=300)
 
@@ -204,6 +261,9 @@ def get_order(pk: int, db: Session = Depends(get_db), _u=Depends(get_current_use
     events = db.query(OrderEvent).filter(OrderEvent.order_id == pk)\
         .order_by(OrderEvent.id).all()
     data["events"] = [e.to_dict() for e in events]
+    manual = db.query(MaintenanceManual).filter_by(order_id=pk).first()
+    if manual and _u.role in ("admin", "decision"):
+        data["maintenance_manual"] = manual.to_dict()
     if o.detection_id:
         detection = db.get(Detection, o.detection_id)
         data["detection"] = detection_payloads(db, [detection])[0] if detection else None
@@ -216,8 +276,11 @@ def get_order(pk: int, db: Session = Depends(get_db), _u=Depends(get_current_use
 @router.post("")
 def create_order(body: OrderIn, request: Request, db: Session = Depends(get_db),
                  user=Depends(require_perm("order:manage"))):
-    o = WorkOrder(code=next_code(db), status="pending", creator_id=user.id,
-                  **_order_values(db, body))
+    values = _order_values(db, body)
+    if db.query(MaintenanceManual.id).join(WorkOrder, WorkOrder.id == MaintenanceManual.order_id).filter(
+        MaintenanceManual.detection_id == values["detection_id"], WorkOrder.status != "rejected").first():
+        raise HTTPException(409, "该病害已有手册关联工单，请通过原工单处置")
+    o = WorkOrder(code=next_code(db), status="pending", creator_id=user.id, **values)
     db.add(o)
     db.flush()
     db.add(OrderEvent(order_id=o.id, event="created", actor_id=user.id,
@@ -233,35 +296,62 @@ def order_action(pk: int, body: ActionIn, request: Request, db: Session = Depend
     o = db.get(WorkOrder, pk)
     if not o:
         raise HTTPException(404, "工单不存在")
-    allowed = STATUS_FLOW.get(o.status, [])
+    manual = db.query(MaintenanceManual).filter_by(order_id=pk).first()
+    allowed = STATUS_FLOW.get(o.status, []) + (["rework"] if manual and o.status == "done" else [])
     if body.action not in allowed:
         raise HTTPException(409, {
             "message": f"工单当前状态 {o.status} 不能执行 {body.action}",
             "current_status": o.status, "allowed_actions": allowed,
         })
 
-    # 权限：审批/派发/关闭属决策；进度回填属执行方
-    if body.action in ("approved", "rejected", "dispatched", "closed") \
+    # 权限：审批/派发/关闭属决策；处置进度回填由决策人员（及管理员）执行
+    if body.action in ("approved", "rejected", "dispatched", "closed", "rework") \
             and "order:manage" not in _perms_of(user):
         raise HTTPException(403, "仅管养决策人员可执行该操作")
     if body.action in ("processing", "done") and \
-            not (_perms_of(user) & {"order:manage", "order:progress"}):
+            "order:progress" not in _perms_of(user):
         raise HTTPException(403, "无工单进度操作权限")
 
     previous = o.status
-    updates = {"status": body.action}
-    if body.assignee_id:
-        au = db.get(User, body.assignee_id)
-        if not au or au.status != "active":
-            raise HTTPException(400, "接收人不存在或已停用")
-        updates["assignee_id"] = body.assignee_id
-        updates["assignee_unit"] = o.assignee_unit or au.org
+    target_status = "processing" if body.action == "rework" else body.action
+    updates = {"status": target_status}
+    note = (body.note or "").strip() or None
+    if manual:
+        if body.action in ("approved", "rejected", "done", "closed", "rework") and not note:
+            raise HTTPException(400, "请填写方案审核、实际处置或验收意见")
+        if body.action == "approved":
+            if body.manual_revision != manual.revision:
+                raise HTTPException(400, "请先审阅当前手册版本并确认审核")
+            from app.api.maintenance import fingerprint, _locked_detection
+            d = _locked_detection(db, manual.detection_id)
+            stored = json.loads(manual.snapshot)
+            current = fingerprint(d, db)
+            # Submitted legacy manuals have no frozen location; preserve their workflow.
+            if "location" not in stored:
+                current.pop("location", None)
+            if stored != current:
+                raise HTTPException(409, "病害复核信息已变化，请驳回手册并重新编制")
+        if body.action == "dispatched":
+            assignee = db.get(User, body.assignee_id) if body.assignee_id else None
+            unit = (body.assignee_unit or "").strip()
+            if not assignee or assignee.role != "decision" or assignee.status != "active" or not unit:
+                raise HTTPException(400, "派发必须选择启用的养护执行人员并填写养护单位")
+            deadline = _deadline_of(body.deadline)
+            if not deadline or deadline < datetime.now().date():
+                raise HTTPException(400, "请选择有效的完工期限")
+            updates.update(assignee_id=assignee.id, assignee_unit=unit, deadline=deadline)
+            note = f"派发至 {unit} · {assignee.real_name or assignee.username} · 截止 {deadline}"
+        if body.action in ("processing", "done") and o.assignee_id != user.id:
+            raise HTTPException(403, "只有指派的养护执行人员可以回填处置进度")
+
     if body.actual_cost is not None:
         if body.actual_cost < 0:
             raise HTTPException(400, "实际费用不能为负")
         updates["actual_cost"] = body.actual_cost
     if body.action == "done":
-        updates["finish_note"] = body.note
+        updates["finish_note"] = note
+    if body.action == "rework":
+        updates["finish_note"] = None
 
     # 条件更新由数据库裁决并发：两个请求读到同一状态时只有一个能落库。
     changed = db.query(WorkOrder).filter(
@@ -277,10 +367,10 @@ def order_action(pk: int, body: ActionIn, request: Request, db: Session = Depend
         })
 
     db.add(OrderEvent(order_id=o.id, event=body.action, actor_id=user.id,
-                      actor_name=user.real_name or user.username, note=body.note,
+                      actor_name=user.real_name or user.username, note=note,
                       created_at=datetime.now()))
     write_audit(db, user, f"order:{body.action}", o.code,
-                {"from": previous, "to": body.action, "note": body.note}, request)
+                {"from": previous, "to": target_status, "note": note}, request)
     db.refresh(o)
     return order_payloads(db, [o])[0]
 
@@ -291,6 +381,8 @@ def delete_order(pk: int, request: Request, db: Session = Depends(get_db),
     o = db.get(WorkOrder, pk)
     if not o:
         raise HTTPException(404, "工单不存在")
+    if db.query(MaintenanceManual.id).filter_by(order_id=pk).first():
+        raise HTTPException(409, "已关联处置手册的工单不可删除，请通过审核驳回")
     if o.status != "pending":
         raise HTTPException(400, "仅待审批工单可删除")
     db.delete(o)

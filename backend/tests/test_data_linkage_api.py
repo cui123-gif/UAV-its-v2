@@ -14,7 +14,7 @@ from sqlalchemy import create_engine, event
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
-from app.api import base, detections, orders, report, reviews, tasks, video_inspections
+from app.api import dashboard, assessments, base, detections, maintenance, orders, report, reviews, tasks, video_inspections
 from app.core.deps import get_current_user
 from app.db import Base, get_db
 from app.models import (
@@ -108,7 +108,7 @@ def build_client(role="admin"):
     user = SimpleNamespace(id=9, username="mgr01", real_name="钱主管", role=role, status="active",
                            must_change_password=False)
     app = FastAPI()
-    for module in (base, tasks, detections, orders, report, reviews, video_inspections):
+    for module in (dashboard, assessments, base, tasks, detections, maintenance, orders, report, reviews, video_inspections):
         app.include_router(module.router, prefix="/api")
     app.dependency_overrides[get_db] = lambda: db
     app.dependency_overrides[get_current_user] = lambda: user
@@ -133,6 +133,47 @@ def test_review_accepts_boxes_on_the_image_boundary():
     response = client.post("/api/reviews", json={"detection_id": 100, "action": "confirm"})
     assert response.status_code == 200
     assert response.json()["before_value"]["bbox"][:2] == [0.0, 0.0]
+
+
+def test_review_requires_rejection_reason_and_rejects_out_of_bounds_corrections():
+    client, db = build_client(role="reviewer")
+    assert client.post("/api/reviews", json={
+        "detection_id": 100, "action": "reject", "comment": "   ",
+    }).status_code == 400
+    assert client.post("/api/reviews", json={
+        "detection_id": 100, "action": "modify", "bbox": [0.9, 0.1, 0.2, 0.2], "comment": "框选修正",
+    }).status_code == 400
+    assert db.get(Detection, 100).review_status == "pending"
+    assert db.query(Review).filter_by(detection_id=100).count() == 0
+
+
+def test_review_queue_keeps_large_backlogs_reachable_with_video_context():
+    client, db = build_client(role="reviewer")
+    db.add_all(Detection(id=1000 + index, image_id=30, task_id=10, cls="rock",
+                         level=4, review_status="pending") for index in range(205))
+    db.commit()
+
+    page = client.get("/api/reviews/queue", params={"task_id": 10, "page": 11, "page_size": 20}).json()
+    assert page["total"] == 207
+    assert len(page["items"]) == 7
+    assert page["items"][0]["id"] == 1004
+    assert page["items"][0]["video_job_id"] == 20
+    assert page["items"][0]["road_name"] == "渝昆高速 K12+300-K18+000"
+    assert page["items"][0]["bbox_abs"] is None
+    assert len(client.get("/api/reviews/queue", params={"task_id": 10}).json()) == 200
+
+
+def test_review_correction_respects_an_existing_manual_assessment():
+    client, db = build_client(role="reviewer")
+    manual = Assessment(id=202, detection_id=100, level=2, source="manual", suggestion="人工定案")
+    db.add(manual)
+    db.commit()
+    corrected = client.post("/api/reviews", json={
+        "detection_id": 100, "action": "modify", "cls": "rock", "level": 4, "comment": "核查类别",
+    })
+    assert corrected.status_code == 200
+    db.refresh(manual)
+    assert (manual.level, manual.source, manual.suggestion) == (2, "manual", "人工定案")
 
 
 def test_video_detail_groups_positive_frames_into_time_segments():
@@ -161,7 +202,7 @@ def test_video_detail_groups_positive_frames_into_time_segments():
     assert (second["start_ms"], second["end_ms"], second["frame_count"]) == (12000, 12000, 1)
     assert second["review_status"] == "pending" and second["order_count"] == 0
     assert payload["review_summary"] == {
-        "total": 5, "pending": 2, "confirmed": 2, "modified": 0, "rejected": 1,
+        "total": 5, "pending": 2, "draft": 0, "returned": 0, "confirmed": 2, "modified": 0, "rejected": 1,
         "false_positive": 0, "assessment_count": 1, "order_count": 1}
     assert payload["class_summary"][0] == {"cls": "surface_damage", "cls_name": "路面损坏",
                                           "count": 3}
@@ -454,7 +495,11 @@ def test_task_detail_aggregates_route_video_and_review_stats():
     assert payload["stats"] == {
         "image_count": 4, "detection_count": 5, "pending_review": 2, "confirmed": 2,
         "rejected": 1, "assessment_count": 1, "order_count": 1, "open_order_count": 1,
+            "cycle_status": "review",
+        "closed_loop": False,
         "level_counts": {"1": 1, "2": 2, "3": 1, "4": 1}}
+    assert payload["order_count"] == 1 and payload["open_order_count"] == 1
+    assert payload["closed_loop"] is False
     assert payload["images"][0]["id"] == 30
     assert payload["video_jobs"][0]["id"] == 20
     assert payload["video_jobs"][0]["route_name"] == "K12 上行巡检"
@@ -472,7 +517,10 @@ def test_task_list_filters_and_detections():
     assert [row["code"] for row in by_road] == ["T20260101002"]
     assert by_route[0]["detection_count"] == 5
     assert by_route[0]["route_waypoint_count"] == 3
+    assert by_route[0]["order_count"] == 1 and by_route[0]["open_order_count"] == 1
+    assert by_route[0]["closed_loop"] is False
     assert by_road[0]["detection_count"] == 1
+    assert by_road[0]["order_count"] == 0 and by_road[0]["closed_loop"] is False
 
 
 def test_task_creation_inherits_road_and_waypoints_from_route():
@@ -517,6 +565,10 @@ def test_task_invalid_transition_reports_allowed_actions_and_completion_wins_pro
     created = client.post("/api/tasks", json={"name": "状态机验收"})
     task_id = created.json()["id"]
     assert client.post(f"/api/tasks/{task_id}/transition", json={"action": "start"}).status_code == 200
+    path = f"/api/tasks/{task_id}/transition"
+    assert client.post(path, json={"action": "pause"}).status_code == 400
+    assert client.post(path, json={"action": "pause", "checkpoint_waypoint": 0}).status_code == 200
+    assert client.post(path, json={"action": "resume"}).status_code == 200
     completed = client.post(f"/api/tasks/{task_id}/transition", json={
         "action": "complete", "progress_percent": 15,
     })
@@ -544,3 +596,269 @@ def test_non_decision_role_cannot_approve_order():
     response = client.post("/api/orders/300/action", json={"action": "approved"})
     assert response.status_code == 403
     assert db.get(WorkOrder, 300).status == "pending"
+
+
+def test_three_role_handoff():
+    client, db = build_client("reviewer")
+    user = client.app.dependency_overrides[get_current_user]()
+
+    def todos():
+        return {item["type"]: item["count"] for item in client.get("/api/dashboard/todos").json()["items"]}
+
+    queue = client.get("/api/reviews/queue", params={"task_id": 10}).json()
+    assert queue and all(row["task_id"] == 10 for row in queue)
+    assert client.get("/api/reviews/queue", params={"task_id": 999}).json() == []
+    user.role = "operator"
+    provisional = client.post("/api/assessments/generate/100")
+    assert provisional.status_code == 200
+    assessment_id = provisional.json()["id"]
+    user.role = "reviewer"
+    review = {"detection_id": 100, "action": "modify", "cls": "rock", "level": 4,
+              "bbox": [0.1, 0.2, 0.2, 0.25], "comment": " 核查确认路面异物为落石 "}
+    corrected = client.post("/api/reviews", json=review)
+    assert corrected.status_code == 200
+    assert corrected.json()["comment"] == "核查确认路面异物为落石"
+    assert corrected.json()["after_value"]["category"] == "A"
+    assert corrected.json()["after_value"]["area_ratio"] == pytest.approx(0.05)
+    assert client.post("/api/reviews", json=review).status_code == 409
+    user.role = "decision"
+    assessment = client.get(f"/api/assessments/{assessment_id}").json()
+    assert assessment["level"] == 4
+    assert assessment["risk_index"] > provisional.json()["risk_index"]
+    assert assessment["suggestion"] != provisional.json()["suggestion"]
+    assert client.post("/api/orders", json={"title": "误报", "detection_id": 102}).status_code == 409
+    order = client.post("/api/orders", json={"title": "巡检处置", "detection_id": 100}).json()
+    assert order["assessment_id"] == assessment_id
+    path = f"/api/orders/{order['id']}/action"
+
+    def act(action):
+        return client.post(path, json={"action": action, "note": "现场核实"}).status_code
+
+    assert act("approved") == 200
+    assert "order_approved" not in todos()  # 历史无清单工单不进入决策交接队列
+    assert act("dispatched") == 200
+    assert "order_dispatched" not in todos()
+    assert "task_open_loop" not in todos()
+    assert client.get("/api/tasks/10").json()["stats"]["closed_loop"] is False
+    user.role, user.id = "operator", 11
+    assert "order_dispatched" not in todos()
+    assert act("processing") == 403
+    user.role, user.id = "decision", 9
+    assert act("processing") == 200
+    assert "order_processing" not in todos()
+    assert act("done") == 200
+    assert "order_done" not in todos()
+    assert client.get("/api/tasks/10").json()["stats"]["closed_loop"] is False
+    assert act("closed") == 200
+    assert "order_done" not in todos()
+    task_detail = client.get("/api/tasks/10").json()
+    assert task_detail["stats"]["closed_loop"] is False   # 夹具里的 300 号工单仍未闭环
+    assert task_detail["stats"]["open_order_count"] == 1
+    for action in ("approved", "dispatched", "processing", "done", "closed"):
+        response = client.post("/api/orders/300/action",
+                               json={"action": action, "note": "现场核实"})
+        assert response.status_code == 200
+    assert "task_open_loop" not in todos()
+    task_detail = client.get("/api/tasks/10").json()
+    assert task_detail["stats"]["closed_loop"] is False  # 其他有效病害仍待养护清单
+    assert task_detail["stats"]["open_order_count"] == 0
+    assert task_detail["cycle_status"] == "review"
+    assert task_detail["closed_loop"] is False and task_detail["open_order_count"] == 0
+
+
+def test_inspection_cycle_waits_for_review_manual_and_every_repair():
+    from app.models import MaintenanceManual
+
+    client, db = build_client("decision")
+    detection = db.get(Detection, 105)
+    assert orders.cycle_statuses(db, {11})[11] == "review"
+    detection.review_status = "modified"
+    detection.submission_status = "submitted"
+    db.commit()
+    assert orders.cycle_statuses(db, {11})[11] == "handoff"
+
+    order = WorkOrder(id=999, code="WO-CYCLE-999", title="坑槽修复", detection_id=105, status="pending")
+    db.add(order)
+    db.commit()
+    assert orders.cycle_statuses(db, {11})[11] == "handoff"
+    db.add(MaintenanceManual(id=999, detection_id=105, order_id=999,
+                             snapshot="{}", content="{}", model="reviewed"))
+    db.commit()
+    assert orders.cycle_statuses(db, {11})[11] == "repair"
+    order.status = "closed"
+    db.commit()
+    assert orders.cycle_statuses(db, {11})[11] == "closed"
+    assert client.get("/api/tasks/11").json()["stats"]["closed_loop"] is True
+
+    db.add(Detection(id=999, image_id=34, task_id=11, cls="surface_damage",
+                     review_status="confirmed", submission_status="submitted"))
+    db.commit()
+    assert orders.cycle_statuses(db, {11})[11] == "handoff"
+    assert client.get("/api/tasks/11").json()["stats"]["closed_loop"] is False
+
+
+def test_report_includes_unscheduled_tasks_and_respects_planned_day():
+    client, db = build_client("decision")
+    task = db.get(Task, 10)
+    task.created_at = datetime(2026, 1, 1, 18)
+    task.started_at = datetime(2026, 1, 2, 23, 59)
+    task.planned_date = None
+    db.commit()
+
+    def included(day):
+        params = dict(task_id=10, start=day, end=day)
+        return bool(client.get("/api/report/summary", params=params).json()["rows"])
+
+    assert included("2026-01-02") and not included("2026-01-01")
+    task.started_at = None
+    db.commit()
+    assert included("2026-01-01")
+    task.planned_date = datetime(2026, 1, 3).date()
+    db.commit()
+    assert included("2026-01-03") and not included("2026-01-01")
+
+
+def test_explicit_handoff_return_resubmit_and_decision_gate():
+    client, db = build_client("operator")
+    user = client.app.dependency_overrides[get_current_user]()
+    d = db.get(Detection, 100)
+    d.submission_status = "draft"
+    db.commit()
+    user.role = "reviewer"
+    assert 100 not in [r["id"] for r in client.get("/api/reviews/queue").json()]
+    assert client.get("/api/detections/100").status_code == 404
+    assert client.post("/api/reviews", json={"detection_id":100, "action":"confirm"}).status_code == 409
+    assert client.post("/api/reviews/submissions", json={"scope":"video", "scope_id":20}).status_code == 403
+    user.role = "decision"
+    assert client.post("/api/assessments/generate/100").status_code == 409
+    assert client.post("/api/orders", json={"title":"test","detection_id":100}).status_code == 409
+    user.role = "operator"
+    result = client.post("/api/reviews/submissions", json={"scope":"video","scope_id":20})
+    assert result.status_code == 200, result.text
+    assert result.json()["submitted_count"] == 1
+    assert client.post("/api/reviews/submissions", json={"scope":"video","scope_id":20}).json()["already_submitted"]
+    user.role = "reviewer"
+    assert 100 in [r["id"] for r in client.get("/api/reviews/queue").json()]
+    response = client.post("/api/reviews", json={"detection_id":100,"action":"return","comment":"need clearer evidence"})
+    assert response.status_code == 200, response.text
+    assert 100 not in [r["id"] for r in client.get("/api/reviews/queue").json()]
+    user.role = "operator"
+    assert client.post("/api/reviews/submissions", json={"scope":"selected","detection_ids":[100]}).status_code == 400
+    assert client.post("/api/reviews/submissions", json={"scope":"selected","detection_ids":[100],"note":"added evidence"}).status_code == 200
+    user.role = "reviewer"
+    assert client.post("/api/reviews", json={"detection_id":100,"action":"confirm"}).status_code == 200
+    user.role = "decision"
+    assert client.post("/api/assessments/generate/100").status_code == 200
+    assert client.post("/api/orders", json={"title":"test","detection_id":100}).status_code == 200
+
+
+def test_clean_result_is_audited_and_failed_video_cannot_submit():
+    client, db = build_client("operator")
+    user = client.app.dependency_overrides[get_current_user]()
+    job = db.get(VideoInspectionJob, 20)
+    job.status = "failed"
+    db.add(Image(id=80, task_id=11, filename="clean.jpg", storage_path="clean.jpg",
+                 format="JPEG", size_bytes=12, detect_status="detected"))
+    db.commit()
+    assert client.post("/api/reviews/submissions", json={"scope":"video","scope_id":20}).status_code == 409
+    result = client.post("/api/reviews/submissions", json={"scope":"image","scope_id":80})
+    assert result.status_code == 200, result.text
+    batch = result.json()["batch"]
+    assert batch["detection_ids"] == []
+    assert client.post("/api/reviews/submissions", json={"scope":"image","scope_id":80}).json()["already_submitted"]
+    assert client.post(f"/api/reviews/submissions/{batch['id']}/confirm-empty").status_code == 403
+    user.role = "reviewer"
+    assert client.post(f"/api/reviews/submissions/{batch['id']}/confirm-empty").json()["empty_reviewed_at"]
+    records = client.get("/api/reviews/submissions").json()
+    assert records[0]["images"][0]["id"] == 80
+
+
+
+def test_review_manual_ai_handoff_and_assigned_repair_closure(monkeypatch):
+    client, db = build_client("reviewer")
+    user = client.app.dependency_overrides[get_current_user]()
+    calls = []
+    sections = {key: f"test section {key}" for key in maintenance.ManualContent.model_fields}
+    monkeypatch.setattr(maintenance, "get_settings", lambda: SimpleNamespace(llm_configured=True, llm_model="test-model"))
+    monkeypatch.setattr(maintenance, "_limit", lambda *_args: None)
+    def fake_call(messages, **kwargs):
+        calls.append(messages)
+        return json.dumps(sections)
+    monkeypatch.setattr(maintenance, "_call", fake_call)
+    # Pending results cannot trigger model usage at all.
+    assert client.post("/api/maintenance-manuals/generate", json={"detection_id":100}).status_code == 409
+    assert not calls
+    # Confirm an actual detection before building the draft.
+    assert client.post("/api/reviews", json={"detection_id":100,"action":"confirm"}).status_code == 200
+    response = client.post("/api/maintenance-manuals/generate", json={"detection_id":100})
+    assert response.status_code == 200, response.text
+    manual = response.json()
+    mid = manual["id"]
+    assert manual["status"] == "draft" and manual["review_id"]
+    assert manual["location"]["road_name"] == "渝昆高速 K12+300-K18+000"
+    assert manual["location"]["task_code"] == "T20260101001"
+    assert manual["location"]["gps_lat"] is None
+    assert manual["location"]["verification_required"] is True
+    candidates = client.get("/api/maintenance-manuals/candidates", params={"detection_id":100})
+    assert candidates.status_code == 200 and candidates.json()[0]["manual_id"] == mid
+    assert manual["content"] == sections and len(calls) == 1
+    assert "gps" not in calls[0][1]["content"].lower() and "frame30.jpg" not in calls[0][1]["content"]
+    assert client.post("/api/maintenance-manuals/generate", json={"detection_id":100}).json()["id"] == mid
+    assert len(calls) == 1
+    user.role = "decision"
+    assert client.get(f"/api/maintenance-manuals/{mid}").status_code == 404
+    user.role = "reviewer"
+    sections["repair_plan"] = "reviewer edited plan"
+    updated = client.put(f"/api/maintenance-manuals/{mid}", json={"revision":1,"content":sections}).json()
+    assert updated["revision"] == 2
+    assert client.put(f"/api/maintenance-manuals/{mid}", json={"revision":1,"content":sections}).status_code == 409
+    assert client.post(f"/api/maintenance-manuals/{mid}/submit", json={"revision":2,"confirmed":False}).status_code == 400
+    response = client.post(f"/api/maintenance-manuals/{mid}/submit", json={"revision":2,"confirmed":True})
+    assert response.status_code == 200, response.text
+    order_id = response.json()["order_id"]
+    assert response.json()["status"] == "pending"
+    assert "渝昆高速" in db.get(WorkOrder, order_id).title
+    assert client.post(f"/api/maintenance-manuals/{mid}/submit",json={"revision":2,"confirmed":True}).json()["order_id"] == order_id
+    assert client.put(f"/api/maintenance-manuals/{mid}",json={"revision":2,"content":sections}).status_code == 409
+    db.add(User(id=12, username="repair12", password_hash="x", role="decision", status="active"))
+    db.commit()
+    user.role = "decision"
+    order = client.get(f"/api/orders/{order_id}").json()
+    assert order["manual_id"] == mid
+    assert order_id in {item["id"] for item in client.get("/api/orders", params={"manual_only": True}).json()}
+    assert any(item["type"] == "order_pending" for item in client.get("/api/dashboard/todos").json()["items"])
+    assert order["maintenance_manual"]["content"]["repair_plan"] == sections["repair_plan"]
+    assert client.delete(f"/api/orders/{order_id}").status_code == 409
+    def act(action, **extra):
+        return client.post(f"/api/orders/{order_id}/action",json={"action":action,**extra})
+    assert act("approved").status_code == 400
+    assert act("approved", note="site reviewed; maintenance engineer approved").status_code == 400
+    assert act("approved", manual_revision=2, note="site reviewed; maintenance engineer approved").status_code == 200
+    assert act("dispatched").status_code == 400
+    assert act("dispatched", assignee_id=12, assignee_unit="road maintenance", deadline="2099-01-01").status_code == 200
+    assert act("processing").status_code == 403
+    user.id=12
+    assert act("processing").status_code == 200
+    assert act("done").status_code == 400
+    assert act("done", note="repair completed, field record A").status_code == 200
+    assert act("closed").status_code == 400
+    assert act("rework").status_code == 400
+    assert act("rework", note="acceptance requires additional field check").json()["status"] == "processing"
+    assert act("done", note="repair completed, field record A").status_code == 200
+    assert act("closed", note="authorized inspection accepted").status_code == 200
+    user.role="reviewer"
+    final = client.get(f"/api/maintenance-manuals/{mid}").json()
+    assert final["status"] == "closed"
+    assert final["order"]["finish_note"] == "repair completed, field record A"
+    assert [e["event"] for e in final["events"]] == ["created","manual_submitted","approved","dispatched","processing","done","rework","done","closed"]
+
+
+def test_manual_provider_failure_does_not_create_a_fake_plan(monkeypatch):
+    client, db = build_client("reviewer")
+    from app.models import MaintenanceManual
+    monkeypatch.setattr(maintenance, "get_settings", lambda: SimpleNamespace(llm_configured=True, llm_model="test-model"))
+    monkeypatch.setattr(maintenance, "_limit", lambda *_args: None)
+    monkeypatch.setattr(maintenance, "_call", lambda *args, **kw: "not structured")
+    response = client.post("/api/maintenance-manuals/generate", json={"detection_id":101})
+    assert response.status_code == 502, response.text
+    assert db.query(MaintenanceManual).count() == 0

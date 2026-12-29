@@ -48,7 +48,7 @@ services:
       retries: 5
 
   backend:
-    build:
+    build: &backend_build
       context: .
       dockerfile: deploy/Dockerfile.backend
     container_name: uav-its-backend
@@ -58,7 +58,7 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
-    environment:
+    environment: &backend_env
       APP_ENV: prod
       HOST: 0.0.0.0
       PORT: 9000
@@ -69,6 +69,8 @@ services:
       VIDEO_PRIVATE_DIR: /app/private_uploads
       VIDEO_MAX_MB: 1024
       VIDEO_MAX_SAMPLED_FRAMES: 900
+      VIDEO_WORKER_EXTERNAL: ${VIDEO_WORKER_EXTERNAL:-true}
+      VIDEO_WORKER_TIMEOUT_SECONDS: ${VIDEO_WORKER_TIMEOUT_SECONDS:-300}
       IMAGE_MAX_MB: 50
       JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in .env}
       BOOTSTRAP_ADMIN_PASSWORD: ${BOOTSTRAP_ADMIN_PASSWORD:-}
@@ -82,10 +84,11 @@ services:
       OBS_BUCKET: ${OBS_BUCKET:-}
       OBS_REGION: ${OBS_REGION:-cn-north-4}
       OBS_PREFIX: ${OBS_PREFIX:-uav-its}
+      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
       LLM_ENABLED: ${LLM_ENABLED:-false}
       LLM_BASE_URL: ${LLM_BASE_URL:-https://api.deepseek.com/v1}
       LLM_API_KEY: ${LLM_API_KEY:-}
-      LLM_MODEL: ${LLM_MODEL:-deepseek-chat}
+      LLM_MODEL: ${LLM_MODEL:-deepseek-flash}
       LLM_TIMEOUT_SECONDS: ${LLM_TIMEOUT_SECONDS:-40}
       LLM_VISION_ENABLED: ${LLM_VISION_ENABLED:-false}
       LLM_VISION_BASE_URL: ${LLM_VISION_BASE_URL:-}
@@ -101,10 +104,34 @@ services:
       VLM_CACHE_TTL_DAYS: ${VLM_CACHE_TTL_DAYS:-7}
       HARD_EXAMPLE_RETRAIN_THRESHOLD: ${HARD_EXAMPLE_RETRAIN_THRESHOLD:-50}
       TZ: Asia/Shanghai
-    volumes:
+    volumes: &backend_volumes
       - uav_uploads:/app/uploads
       - uav_private_videos:/app/private_uploads
       - ./backend/knowledge:/app/knowledge:ro
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:9000/api/health/ready', timeout=3).close()"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+
+  video-worker:
+    build: *backend_build
+    command: ["python", "-m", "app.video_worker"]
+    restart: on-failure
+    stop_grace_period: 40s
+    depends_on:
+      backend:
+        condition: service_healthy
+      ai-service:
+        condition: service_started
+    environment:
+      <<: *backend_env
+      DEEPSEEK_API_KEY: ""
+      LLM_API_KEY: ""
+      LLM_VISION_ENABLED: "false"
+      LLM_VISION_API_KEY: ""
+    volumes: *backend_volumes
 
   ai-service:
     build:
@@ -113,6 +140,7 @@ services:
     container_name: uav-its-ai
     restart: unless-stopped
     environment:
+      DETECTION_PROFILE: ${DETECTION_PROFILE:-enhanced}
       TZ: Asia/Shanghai
     volumes:
       # 权重不进镜像：把训练好的 .onnx 放到 ./weights/ 下再启动
@@ -123,8 +151,6 @@ services:
     build:
       context: .
       dockerfile: deploy/Dockerfile.frontend
-      args:
-        VITE_TENCENT_MAP_KEY: ${VITE_TENCENT_MAP_KEY:-}
     container_name: uav-its-frontend
     restart: unless-stopped
     depends_on:

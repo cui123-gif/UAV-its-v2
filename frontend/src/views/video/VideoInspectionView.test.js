@@ -191,7 +191,7 @@ describe('video inspection cross-page linkage', () => {
     await wrapper.get('[data-testid="ctx-task"]').trigger('click')
     expect(push).toHaveBeenCalledWith('/tasks/1')
     await wrapper.get('[data-testid="ctx-route"]').trigger('click')
-    expect(push).toHaveBeenCalledWith('/map?route=7')
+    expect(push).toHaveBeenCalledWith('/routes?selected=7')
     wrapper.unmount()
     vi.unstubAllGlobals()
   })

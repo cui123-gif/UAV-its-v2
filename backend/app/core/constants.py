@@ -7,11 +7,11 @@
 ROLES = ("admin", "operator", "reviewer", "decision", "viewer")
 
 ROLE_INFO = {
-    "admin": {"name": "系统管理员", "desc": "用户与权限、模型版本、系统参数、审计日志"},
-    "operator": {"name": "巡检操作员", "desc": "创建任务、航线与设备管理、影像采集上传、触发检测"},
-    "reviewer": {"name": "复核人员", "desc": "复核 AI 检测结果与危害等级，确认/修正/驳回"},
-    "decision": {"name": "管养决策人员", "desc": "评估审定、工单审批派发、处置跟踪、报告导出"},
-    "viewer": {"name": "只读用户", "desc": "看板、地图与报告查看，无任何写操作"},
+    "admin": {"name": "系统管理员", "desc": "用户与权限、模型版本、系统参数、审计日志；不参与日常业务流转"},
+    "operator": {"name": "巡检操作员", "desc": "创建任务、管理航线设备、采集影像并提交待复核结果"},
+    "reviewer": {"name": "复核人员", "desc": "核定或修正最终巡检结果，编制并递交养护处置清单"},
+    "decision": {"name": "管养决策人员", "desc": "接收最终复核结果及养护清单，审核派发修复、回填处置、验收并关闭巡检周期"},
+    "viewer": {"name": "数据可视化中心", "desc": "动态查看、每日工作量、可视化大屏与校园卫星地图，无任何写操作"},
 }
 
 # 权限点 -> 允许角色
@@ -23,10 +23,12 @@ PERMS = {
     "image:write": ["admin", "operator"],       # 影像上传/删除
     "detect:trigger": ["admin", "operator"],    # 触发推理
     "video:write": ["admin", "operator"],      # 视频上传与重试
+    "review:submit": ["admin", "operator"],
     "review:write": ["reviewer"],
+    "manual:write": ["reviewer"],
     "assessment:write": ["decision"],
     "order:manage": ["decision"],                # 工单创建/审批/关闭
-    "order:progress": ["admin", "operator"],    # 工单进度回填
+    "order:progress": ["decision"],    # 仅养护执行人员回填
     "report:export": ["decision"],
     "ai:report": ["admin", "reviewer", "decision"],
 }
@@ -64,6 +66,7 @@ CATEGORIES = {
 
 # cls -> 中文名（唯一映射来源，接口与聚合共用）
 CLS_NAMES = {item["cls"]: item["name"] for item in CATEGORIES.values()}
+CLS_CATEGORIES = {item["cls"]: item["category"] for item in CATEGORIES.values()}
 
 # VLM 长尾零样本类别默认集（可按 ModelVersion.long_tail_classes 扩展）；
 # 判定时须校验候选不含 YOLO_TRAINED_CLASSES，避免把已训练类别送 VLM 烧 token。

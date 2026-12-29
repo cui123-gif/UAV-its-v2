@@ -173,7 +173,7 @@ else {
 # ---------- 4/5 启动后端与 AI 服务 ----------
 Write-Section '4/5 启动后端与 AI 服务'
 Start-ServiceWindow -Title 'UAV-ITS Backend :9000' -WorkDir $backend `
-    -Command '.venv\Scripts\python.exe -m alembic upgrade head && .venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 9000'
+    -Command '.venv\Scripts\python.exe -m alembic upgrade head && .venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 9000 --reload --reload-dir app'
 
 $aiPy = 'python'
 if (Test-Path (Join-Path $root '.training-venv\Scripts\python.exe')) {

@@ -163,6 +163,7 @@ def test_dynamic_external_model_processes_two_frames_in_one_run(monkeypatch, tmp
 
 
 def test_health_reports_failed_optional_model(monkeypatch):
+    monkeypatch.setattr(service, "_session", object())
     monkeypatch.setattr(service, "_extra_models", [])
     monkeypatch.setattr(service, "_extra_errors", {"candidate": "sha mismatch"})
     health = service.health()

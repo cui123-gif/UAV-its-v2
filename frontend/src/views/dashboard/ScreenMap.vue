@@ -2,22 +2,16 @@
   <div
     ref="viewport"
     class="screen-map"
-    :class="{ 'screen-map--illustration': !hasData, 'screen-map--panning': drag }"
+    :class="{ 'screen-map--illustration': !hasData }"
     :tabindex="hasData ? 0 : undefined"
     :aria-label="hasData ? '巡检坐标图，可用方向键平移' : '巡检坐标图'"
     role="region"
-    @pointerdown.self="startPan"
-    @pointermove.self="movePan"
-    @pointerup.self="endPan"
-    @pointercancel.self="endPan"
-    @lostpointercapture.self="endPan"
-    @keydown.self="panWithKey"
   >
+    <div ref="mapElement" class="screen-map__leaflet" aria-hidden="true" />
     <div v-if="!hasData" class="screen-map__image" aria-hidden="true" />
     <div class="screen-map__optics" aria-hidden="true" />
     <div class="screen-map__grid" aria-hidden="true" />
     <div class="screen-map__scan" aria-hidden="true" />
-    <canvas ref="canvas" class="screen-map__geometry" aria-hidden="true" />
 
     <div class="screen-map__layers" role="group" aria-label="地图图层">
       <button
@@ -35,8 +29,8 @@
 
     <div v-if="hasData" class="screen-map__tools" role="group" aria-label="地图缩放">
       <span class="screen-map__north" aria-label="上方为北">▲<small>N</small></span>
-      <button type="button" title="放大地图" aria-label="放大地图" :disabled="zoom >= 8" @click="changeZoom(2)">+</button>
-      <button type="button" title="缩小地图" aria-label="缩小地图" :disabled="zoom <= 0.5" @click="changeZoom(0.5)">−</button>
+      <button type="button" title="放大地图" aria-label="放大地图" @click="changeZoom(1)">+</button>
+      <button type="button" title="缩小地图" aria-label="缩小地图" @click="changeZoom(-1)">−</button>
       <button type="button" title="重置视图" aria-label="重置视图" @click="resetView"><i class="screen-map__fit" /></button>
     </div>
 
@@ -69,6 +63,16 @@
       <span v-if="marker.records.length > 1" aria-hidden="true">{{ marker.records.length }}</span>
     </button>
 
+    <div
+      v-if="trackMarker"
+      class="screen-map__track-point"
+      :style="{ left: trackMarker.x + 'px', top: trackMarker.y + 'px' }"
+      role="img"
+      aria-label="轨迹当前位置"
+    >
+      <span />
+    </div>
+
     <aside v-if="detailPoint" class="screen-map__detail" aria-label="检测点详情">
       <div class="screen-map__detail-head">
         <strong>{{ pointTitle(detailPoint) }}</strong>
@@ -90,7 +94,7 @@
 
     <div class="screen-map__footer">
       <span>{{ hasData ? 'WGS‑84 坐标图' : '巡检影像示意' }}</span>
-      <span v-if="hasData">{{ pointsWithCoordinates.length }} 个定位点</span>
+      <span v-if="hasData">{{ pointsWithCoordinates.length }} 个定位点<template v-if="hasTrackData"> · 轨迹 {{ trackCoordinates.length }} 航点</template></span>
     </div>
   </div>
 </template>
@@ -98,31 +102,39 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch, watchPostEffect } from 'vue'
 import { RouterLink } from 'vue-router'
+import L from 'leaflet'
+import 'leaflet/dist/leaflet.css'
 
 const props = defineProps({
   points: { type: Array, default: () => [] },
   roads: { type: Array, default: () => [] },
   routes: { type: Array, default: () => [] },
+  track: { type: Array, default: () => [] },
+  trackPoint: { type: Object, default: null },
   selectedId: { type: [Number, String], default: null },
   loading: Boolean,
   error: Boolean,
 })
 const emit = defineEmits(['select'])
 
-const layerList = [
-  { key: 'roads', label: '路段', color: '#48aaff', dash: [] },
-  { key: 'routes', label: '航线', color: '#4de5cc', dash: [6, 5] },
-  { key: 'points', label: '病害点' },
-]
+const layerList = computed(() => {
+  const list = []
+  if (geometry.value.roads.length) list.push({ key: 'roads', label: '路段', color: '#48aaff', dash: [] })
+  if (geometry.value.routes.length) list.push({ key: 'routes', label: '航线', color: '#4de5cc', dash: [6, 5] })
+  if (hasTrackData.value) list.push({ key: 'track', label: '轨迹', color: '#ffd166', dash: [] })
+  if (pointsWithCoordinates.value.length) list.push({ key: 'points', label: '病害点' })
+  return list
+})
 const colors = { 1: '#65a9ff', 2: '#f5d57d', 3: '#ffa96b', 4: '#ff7983' }
-const layers = reactive({ roads: true, routes: true, points: true })
+const layers = reactive({ roads: true, routes: true, track: true, points: true })
 const viewport = ref(null)
-const canvas = ref(null)
-const size = ref({ width: 0, height: 0 })
+const mapElement = ref(null)
 const hovered = ref(null)
-const drag = ref(null)
-const zoom = ref(1)
-const offset = ref({ x: 0, y: 0 })
+const viewRevision = ref(0)
+let map
+let roadLayer
+let routeLayer
+let trackLayer
 let observer
 
 function isCoordinate(point) {
@@ -138,13 +150,25 @@ function linePoints(line) {
 }
 
 const pointsWithCoordinates = computed(() => props.points.filter(isCoordinate))
+const trackCoordinates = computed(() => (Array.isArray(props.track) ? props.track : [])
+  .map((item) => Array.isArray(item) ? { lng: item[0], lat: item[1] } : item)
+  .filter(isCoordinate))
+const trackGeometry = computed(() => trackCoordinates.value.length >= 2 ? trackCoordinates.value : [])
+const trackPointCoordinate = computed(() => isCoordinate(props.trackPoint) ? props.trackPoint : null)
+const hasTrackData = computed(() => trackCoordinates.value.length > 0)
 const geometry = computed(() => ({
   roads: props.roads.map(linePoints).filter((vertices) => vertices.length),
   routes: props.routes.map(linePoints).filter((vertices) => vertices.length),
 }))
 
 const extent = computed(() => {
-  const all = [...pointsWithCoordinates.value, ...geometry.value.roads.flat(), ...geometry.value.routes.flat()]
+  const all = [
+    ...pointsWithCoordinates.value,
+    ...geometry.value.roads.flat(),
+    ...geometry.value.routes.flat(),
+    ...trackCoordinates.value,
+    ...(trackPointCoordinate.value ? [trackPointCoordinate.value] : []),
+  ]
   if (!all.length) return null
   let minLat = 90
   let maxLat = -90
@@ -163,6 +187,7 @@ const hasVisibleData = computed(() => (
   (layers.points && pointsWithCoordinates.value.length > 0)
   || (layers.roads && geometry.value.roads.length > 0)
   || (layers.routes && geometry.value.routes.length > 0)
+  || (layers.track && hasTrackData.value)
 ))
 const emptyMessage = computed(() => {
   if (props.loading) return '正在加载空间数据'
@@ -175,28 +200,11 @@ const emptyHint = computed(() => {
   return hasData.value ? '切换上方图层查看可用数据' : '录入路段、航线坐标或采集带 GPS 的影像后可在此查看'
 })
 
-const projection = computed(() => {
-  if (!extent.value) return null
-  const { minLat, maxLat, minLng, maxLng } = extent.value
-  const width = size.value.width || 680
-  const height = size.value.height || 380
-  const lat = (minLat + maxLat) / 2
-  const lng = (minLng + maxLng) / 2
-  const correction = Math.max(0.01, Math.cos(lat * Math.PI / 180))
-  const scale = Math.min(
-    (width * 0.72) / Math.max((maxLng - minLng) * correction, 0.003),
-    (height * 0.62) / Math.max(maxLat - minLat, 0.003),
-  ) * zoom.value
-
-  return {
-    width,
-    height,
-    location: (point) => ({
-      x: width / 2 + offset.value.x + (point.lng - lng) * correction * scale,
-      y: height / 2 + offset.value.y - (point.lat - lat) * scale,
-    }),
-  }
-})
+function location(point) {
+  void viewRevision.value
+  const p = map?.latLngToContainerPoint([point.lat, point.lng])
+  return { x: p?.x ?? 0, y: p?.y ?? 0 }
+}
 
 const isSelected = (point) => props.selectedId != null && String(point.id) === String(props.selectedId)
 const pointTitle = (point) => point.title || '检测点'
@@ -211,15 +219,19 @@ const pointGroups = computed(() => {
   return groups
 })
 const markers = computed(() => {
-  const view = projection.value
-  if (!layers.points || !view) return []
+  if (!layers.points) return []
   return [...pointGroups.value.entries()].map(([key, records]) => {
     const point = records.find(isSelected) || records[0]
     const title = records.length === 1 ? pointTitle(point) : `${pointTitle(point)}等 ${records.length} 个同位置检测点`
-    return { key, records, point, title, ...view.location(point), color: colors[point.level] || '#6fe2d4' }
-  }).filter(({ x, y }) => x >= 0 && x <= view.width && y >= 0 && y <= view.height)
+    return { key, records, point, title, ...location(point), color: colors[point.level] || '#6fe2d4' }
+  })
 })
 const selectedPoint = computed(() => layers.points ? pointsWithCoordinates.value.find(isSelected) : undefined)
+const trackMarker = computed(() => {
+  const point = trackPointCoordinate.value
+  if (!point || !layers.track) return null
+  return location(point)
+})
 const detailPoint = computed(() => selectedPoint.value || (layers.points
   ? pointsWithCoordinates.value.find((point) => hovered.value?.id === point.id)
   : undefined))
@@ -227,54 +239,14 @@ const detailGroup = computed(() => detailPoint.value ? pointGroups.value.get(coo
 const detailIndex = computed(() => detailGroup.value.findIndex((point) => point.id === detailPoint.value?.id))
 const formatCoordinate = (value, positive, negative) => `${Math.abs(value).toFixed(5)}°${value < 0 ? negative : positive}`
 
-function updateSize() {
-  if (viewport.value) {
-    size.value = { width: viewport.value.clientWidth, height: viewport.value.clientHeight }
-  }
-}
-
-function changeZoom(multiple) {
-  const next = Math.min(8, Math.max(0.5, zoom.value * multiple))
-  const ratio = next / zoom.value
-  offset.value = { x: offset.value.x * ratio, y: offset.value.y * ratio }
-  zoom.value = next
-}
+function changeZoom(delta) { map?.setZoom(map.getZoom() + delta) }
 
 function resetView() {
-  zoom.value = 1
-  offset.value = { x: 0, y: 0 }
-}
-
-function startPan(event) {
-  if (!hasData.value || event.button !== 0) return
-  const map = event.currentTarget
-  const bounds = map.getBoundingClientRect()
-  drag.value = {
-    id: event.pointerId, originX: event.clientX, originY: event.clientY, ...offset.value,
-    scale: bounds.width && map.offsetWidth ? map.offsetWidth / bounds.width : 1,
-  }
-  map.setPointerCapture(event.pointerId)
-}
-
-function movePan(event) {
-  const start = drag.value
-  if (!start || start.id !== event.pointerId) return
-  offset.value = {
-    x: start.x + (event.clientX - start.originX) * start.scale,
-    y: start.y + (event.clientY - start.originY) * start.scale,
-  }
-}
-
-function endPan(event) {
-  if (drag.value?.id === event.pointerId) drag.value = null
-}
-
-function panWithKey(event) {
-  if (!hasData.value) return
-  const delta = { ArrowLeft: [32, 0], ArrowRight: [-32, 0], ArrowUp: [0, 32], ArrowDown: [0, -32] }[event.key]
-  if (!delta) return
-  event.preventDefault()
-  offset.value = { x: offset.value.x + delta[0], y: offset.value.y + delta[1] }
+  if (!map) return
+  const e = extent.value
+  if (e) map.fitBounds([[e.minLat, e.minLng], [e.maxLat, e.maxLng]], { padding: [32, 32], maxZoom: 16 })
+  else map.setView([25.04, 102.71], 11)
+  viewRevision.value++
 }
 
 function closeDetails() {
@@ -296,65 +268,47 @@ function stepDetails(direction) {
 
 function focusPoint(id) {
   const point = pointsWithCoordinates.value.find((record) => String(record.id) === String(id))
-  const view = projection.value
-  if (id == null || !point || !view) return
+  if (id == null || !point || !map) return
   layers.points = true
-  const { x, y } = view.location(point)
-  if (x < 30 || y < 40 || x > view.width - 50 || y > view.height - 45) {
-    offset.value = { x: offset.value.x + view.width / 2 - x, y: offset.value.y + view.height / 2 - y }
-  }
+  map.panTo([point.lat, point.lng])
+  viewRevision.value++
 }
 
 function drawGeometry() {
-  const target = canvas.value
-  const { width, height } = size.value
-  const view = projection.value
-  if (!target || !width || !height) return
-
-  const ratio = Math.min(window.devicePixelRatio || 1, 2)
-  if (target.width !== Math.round(width * ratio) || target.height !== Math.round(height * ratio)) {
-    target.width = Math.round(width * ratio)
-    target.height = Math.round(height * ratio)
+  if (!map) return
+  for (const group of [roadLayer, routeLayer, trackLayer]) group.clearLayers()
+  const addLines = (group, lines, style) => {
+    for (const line of lines) L.polyline(line.map(({ lat, lng }) => [lat, lng]), style).addTo(group)
   }
-  const ctx = target.getContext('2d')
-  if (!ctx) return
-  ctx.setTransform(ratio, 0, 0, ratio, 0, 0)
-  ctx.clearRect(0, 0, width, height)
-  if (!view) return
-
-  ctx.lineJoin = 'round'
-  ctx.lineCap = 'round'
-  for (const layer of layerList.slice(0, 2)) {
-    if (!layers[layer.key]) continue
-    ctx.strokeStyle = layer.color
-    ctx.shadowColor = layer.color
-    ctx.shadowBlur = 10
-    ctx.lineWidth = 2.5
-    ctx.setLineDash(layer.dash)
-    for (const vertices of geometry.value[layer.key]) {
-      ctx.beginPath()
-      vertices.forEach((point, index) => {
-        const { x, y } = view.location(point)
-        if (index === 0) ctx.moveTo(x, y)
-        else ctx.lineTo(x, y)
-      })
-      ctx.stroke()
-    }
+  if (layers.roads) addLines(roadLayer, geometry.value.roads, { color: '#48aaff', weight: 3 })
+  if (layers.routes) addLines(routeLayer, geometry.value.routes, { color: '#4de5cc', weight: 3, dashArray: '6 5' })
+  if (layers.track && trackGeometry.value.length >= 2) {
+    addLines(trackLayer, [trackGeometry.value], { color: '#ffd166', weight: 4 })
+    for (const point of trackGeometry.value) L.circleMarker([point.lat, point.lng], { radius: 3, color: '#ffe6a6' }).addTo(trackLayer)
   }
 }
 
 onMounted(() => {
-  updateSize()
+  map = L.map(mapElement.value, { zoomControl: false, attributionControl: true }).setView([25.04, 102.71], 11)
+  L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', {
+    maxZoom: 19, attribution: '&copy; Esri, Maxar, Earthstar Geographics',
+  }).addTo(map)
+  roadLayer = L.layerGroup().addTo(map)
+  routeLayer = L.layerGroup().addTo(map)
+  trackLayer = L.layerGroup().addTo(map)
+  map.on('move zoom resize', () => { viewRevision.value++ })
+  resetView()
+  drawGeometry()
   if (typeof ResizeObserver !== 'undefined') {
-    observer = new ResizeObserver(updateSize)
+    observer = new ResizeObserver(() => { map?.invalidateSize(); viewRevision.value++ })
     observer.observe(viewport.value)
   }
-  window.addEventListener('resize', updateSize)
 })
 
 onBeforeUnmount(() => {
   observer?.disconnect()
-  window.removeEventListener('resize', updateSize)
+  map?.remove()
+  map = null
 })
 
 watchPostEffect(drawGeometry)
@@ -373,11 +327,12 @@ defineExpose({ focusPoint, resetView })
   isolation: isolate;
   color: #d3e6f6;
   background: radial-gradient(ellipse at 50% 49%, #163d66 0%, #0c2341 42%, #07162b 72%, #061124 100%);
-  touch-action: pan-y;
-  cursor: grab;
+  touch-action: auto;
 }
-.screen-map--panning { cursor: grabbing; user-select: none; }
 .screen-map--illustration { cursor: default; }
+.screen-map__leaflet { position: absolute; inset: 0; z-index: 0; }
+.screen-map__leaflet :deep(.leaflet-container) { background: #0b2139; }
+.screen-map__leaflet :deep(.leaflet-control-attribution) { font-size: 9px; }
 .screen-map__image, .screen-map__optics, .screen-map__grid, .screen-map__scan, .screen-map__geometry {
   position: absolute;
   inset: 0;
@@ -425,7 +380,6 @@ defineExpose({ focusPoint, resetView })
   mask-image: linear-gradient(90deg, transparent 6%, #000 35%, #000 65%, transparent 94%);
   animation: map-scan 11s linear infinite;
 }
-.screen-map__geometry { width: 100%; height: 100%; }
 .screen-map button { font: inherit; color: inherit; }
 .screen-map button:focus-visible, .screen-map:focus-visible { outline: 2px solid #8be7fa; outline-offset: -2px; }
 .screen-map__layers { position: absolute; z-index: 2; top: 14px; left: 14px; display: flex; gap: 5px; }
@@ -448,6 +402,7 @@ defineExpose({ focusPoint, resetView })
 }
 .screen-map__layers i { display: block; width: 11px; border-top: 2px solid #48aaff; }
 .screen-map__layers i.routes { border-top: 2px dashed #4de5cc; }
+.screen-map__layers i.track { border-top: 2px solid #ffd166; }
 .screen-map__layers i.points { width: 6px; height: 6px; border: 0; border-radius: 50%; background: #ffa96b; }
 .screen-map__tools {
   position: absolute;
@@ -524,6 +479,29 @@ defineExpose({ focusPoint, resetView })
 .screen-map__point.is-group::before { width: 20px; height: 20px; background: #081b2b; border-color: var(--point-color); }
 .screen-map__point.is-group::after { width: 24px; height: 24px; }
 .screen-map__point span { grid-area: 1 / 1; z-index: 1; color: var(--point-color); font: 700 10px/1 ui-monospace, monospace; }
+.screen-map__track-point {
+  position: absolute;
+  z-index: 2;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border: 1px solid #ffd166;
+  border-radius: 50%;
+  background: #ffd16633;
+  box-shadow: 0 0 14px #ffd166;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+.screen-map__track-point::before {
+  content: '';
+  position: absolute;
+  inset: -8px;
+  border: 1px solid #ffd16688;
+  border-radius: 50%;
+  animation: track-pulse 1.9s ease-out infinite;
+}
+.screen-map__track-point span { width: 7px; height: 7px; border-radius: 50%; background: #fff4d2; box-shadow: 0 0 8px #ffd166; }
 .screen-map__detail {
   position: absolute;
   z-index: 3;
@@ -571,12 +549,16 @@ defineExpose({ focusPoint, resetView })
   0% { transform: scale(.8); opacity: .7; }
   75%, 100% { transform: scale(1.55); opacity: 0; }
 }
+@keyframes track-pulse {
+  0% { transform: scale(.65); opacity: .85; }
+  80%, 100% { transform: scale(1.35); opacity: 0; }
+}
 @keyframes map-scan {
   from { background-position: 0 100%; }
   to { background-position: 0 0; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .screen-map button, .screen-map__point.is-high::after, .screen-map__scan { animation: none; transition: none; }
+  .screen-map button, .screen-map__point.is-high::after, .screen-map__track-point::before, .screen-map__scan { animation: none; transition: none; }
 }
 @container (max-width: 600px) {
   .screen-map { min-height: 320px; }

@@ -3,6 +3,8 @@
 定级依据真实维度打分（severity 严重度 / extent 影响范围 / development 发展性 / urgency 紧迫性），
 不调用外部大模型的场景下也能给出可复现结论；若已配置大模型 API 可在此扩展。
 """
+import json
+
 from app.core.constants import CLS_BASE_LEVEL, LEVELS
 from app.services import rag
 
@@ -48,3 +50,17 @@ def evaluate(detection) -> dict:
         "level_name": LEVELS.get(level, {}).get("name", ""),
         "action": LEVELS.get(level, {}).get("action", ""),
     }
+
+
+def apply_automatic_assessment(assessment, detection) -> None:
+    """Keep rule-generated advice in sync with the current detection."""
+    result = evaluate(detection)
+    assessment.level = result["level"]
+    assessment.dimensions = json.dumps(result["dimensions"], ensure_ascii=False)
+    assessment.risk_index = result["risk_index"]
+    assessment.cause_analysis = result["cause_analysis"]
+    assessment.suggestion = result["suggestion"]
+    assessment.est_cost = result["est_cost"]
+    assessment.source = "auto"
+    if detection.review_status != "modified":
+        detection.level = result["level"]

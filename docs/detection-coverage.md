@@ -71,3 +71,22 @@ AI 服务现支持 `weights/external-models.json` 中列出的额外 ONNX 目标
 训练入口 `ai-service/train_drone_model.py --data <data.yaml>` 接收本地 YOLO 目标检测数据。使用 `--full-taxonomy` 可在训练前检查需求对应的 17 个模型标签是否在训练、验证和测试中各有标注。项目数据采用 `images/{train,valid,test}` 与同名 `labels` 目录，每张已核实的阴性图对应一个空标注文件。按独立巡检航次、路段或隧道拆分数据，避免近邻视频帧跨集合。合并命令 `ai-service/merge_yolo_datasets.py` 保留来源拆分并拒绝跨集合的完全重复图片。
 
 验证集阈值标定用 `ai-service/evaluate_onnx.py <model.onnx> --data <data.yaml> --split valid --calibrate --output <calibration.json>`。测试集验收用 `--split test --thresholds <calibration.json> --output <test.json>`。安装时用 `ai-service/install_trained_model.py <model.onnx> --thresholds <calibration.json>` 写入权重及配套元数据。
+
+### 积水专项复测
+
+固定 `training_data/road_inspection_multi_ice/data.yaml` 的既有切分、158 个测试目标框和
+IoU 0.5 匹配规则。只在验证集用 F₂ 标定候选阈值，再在原留出集复测。增强组使用
+Compose 默认的 `enhanced` 配置，由 `ai-service/evaluate_service.py --split test`
+调用实际批量推理函数进行评估。
+
+| 配置 | 阈值 | 积水召回 | 积水误报占比 | 需求验收 |
+| --- | ---: | ---: | ---: | --- |
+| 七类基础模型，原标定基线 | 0.35 | 27.2% | 75.7% | 未达标 |
+| 七类基础模型，验证集 F₂ 标定 | 0.30 | 28.5% | 80.5% | 未达标 |
+| Compose 默认增强配置 | 0.75 | 33.5% | 30.3% | 未达标 |
+| 需求门槛 | — | ≥90% | ≤15% | — |
+
+增强配置在 527 张留出图上得到 53 个真阳性、23 个假阳性和 105 个漏检。
+评测覆盖现有公开样本来源，实际巡检跨航次和跨路段表现还需用独立现场样本验证。
+当前保持部署阈值。下一轮优先复核掩膜转框质量，并采集带浅积水、潮湿路面、反光与阴影的
+现场正负例。标注阶段记录航次与路段，再按组切分，分别验收召回和误报。

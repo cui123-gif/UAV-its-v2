@@ -61,6 +61,52 @@ def _build_client(monkeypatch, role="decision"):
     return TestClient(app), db, user
 
 
+def test_assessment_draft_persists_and_confirms_once(monkeypatch):
+    client, db, user = _build_client(monkeypatch)
+    detection = db.get(Detection, 20)
+    detection.submission_status = "submitted"
+    detection.review_status = "confirmed"
+    detection.level = 3
+    detection.conf = 0.85
+    db.commit()
+
+    response = client.post("/api/ai/assessment/draft", json={"detection_id": 20})
+    assert response.status_code == 200
+    draft_id = response.json()["draft_id"]
+    db.expire_all()
+    draft = db.get(Assessment, draft_id)
+    assert draft.source == "draft"
+    assert draft.assessor_id == user.id
+    assert draft.detection_id == 20
+    assert draft.to_dict()["risk_index"] == 7.9
+    assert draft.to_dict()["dimensions"]["severity"] == 5
+    assert draft.cause_analysis and draft.suggestion
+
+    repeated = client.post("/api/ai/assessment/draft", json={"detection_id": 20})
+    assert repeated.json()["draft_id"] == draft_id
+    confirm = f"/api/ai/assessment/{draft_id}/confirm"
+    assert client.post(confirm).status_code == 200
+    assert client.post(confirm).status_code == 409
+    assert client.post("/api/ai/assessment/draft", json={"detection_id": 20}).status_code == 409
+    db.expire_all()
+    assert db.query(Assessment).one().source == "auto"
+
+
+def test_assessment_draft_respects_review_and_manual_assessment(monkeypatch):
+    client, db, _ = _build_client(monkeypatch)
+    detection = db.get(Detection, 20)
+    detection.submission_status = "submitted"
+    db.commit()
+    path = "/api/ai/assessment/draft"
+    assert client.post(path, json={"detection_id": 20}).status_code == 409
+    assert db.query(Assessment).count() == 0
+    detection.review_status = "confirmed"
+    db.add(Assessment(detection_id=20, source="manual", level=4))
+    db.commit()
+    assert client.post(path, json={"detection_id": 20}).status_code == 409
+    assert db.query(Assessment).one().source == "manual"
+
+
 def test_report_draft_does_not_persist(monkeypatch):
     client, db, _u = _build_client(monkeypatch)
     monkeypatch.setattr(ai, "build_report_context", lambda _db, tid: {

@@ -1,0 +1,28 @@
+{
+  "test": {
+    "images": 100,
+    "counts": {
+      "tp": 7,
+      "fp": 3,
+      "fn": 35
+    },
+    "precision": 0.7,
+    "recall": 0.16666666666666666,
+    "f1": 0.2692307692307692,
+    "false_alarm_rate": 0.3,
+    "support": 42
+  },
+  "valid": {
+    "images": 100,
+    "counts": {
+      "tp": 2,
+      "fp": 3,
+      "fn": 80
+    },
+    "precision": 0.4,
+    "recall": 0.024390243902439025,
+    "f1": 0.04597701149425287,
+    "false_alarm_rate": 0.6,
+    "support": 82
+  }
+}

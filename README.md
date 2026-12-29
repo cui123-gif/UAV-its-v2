@@ -1,5 +1,7 @@
 # UAV-ITS v2 · 无人机交通设施巡检系统（正式版）
 
+本机三账号联调、密钥配置、七类模型评测及部署步骤见 [三角色演示](docs/三角色演示.md)。
+
 项目设计说明见 [系统设计文档（架构设计与详细设计）](docs/系统设计文档.md)，包含源码核对后的数据模型、接口、状态机与部署边界。
 
 > 依据《无人机巡检交通设施巡检系统-软件需求规格说明书》重构的生产可用版本。
@@ -7,7 +9,7 @@
 
 | 项 | 值 |
 | --- | --- |
-| 前端 | Vue 3 + Vite 5 + Element Plus + Pinia + ECharts + 腾讯地图 JavaScript API GL |
+| 前端 | Vue 3 + Vite 5 + Element Plus + Pinia + ECharts + Leaflet + Esri 卫星影像 |
 | 后端 | FastAPI + SQLAlchemy 2.0 + Pydantic v2 + PyMySQL |
 | 数据库 | MySQL 8.0（库 `uav_its`，utf8mb4） |
 | AI 服务 | FastAPI + ONNXRuntime（无权重即 503，绝不伪造结果） |
@@ -208,9 +210,9 @@ backend/.venv/Scripts/python.exe backend/scripts/reset_demo.py --accounts
 | 角色 | 一句话职责 | 专属工作台内容 | 关键权限点 |
 | --- | --- | --- | --- |
 | **admin** 系统管理员 | 管人、管系统 | 用户数/角色分布、模型版本状态、审计日志、系统参数 | `user:manage` `system:manage` |
-| **operator** 巡检操作员 | 把任务跑完 | 我的进行中任务、待上传影像、待触发检测、待回填工单进度 | `task:write` `image:write` `detect:trigger` `base:write` `order:progress` |
+| **operator** 巡检操作员 | 把任务跑完 | 我的进行中任务、待上传影像、待触发检测、视频识别 | `task:write` `image:write` `detect:trigger` `base:write` `video:write` |
 | **reviewer** 复核人员 | 判定 AI 结果对不对 | 待复核队列、今日已复核量、驳回率、AI 与人工差异 | `review:write` |
-| **decision** 管养决策人员 | 拿钱去修 | 待审评估、待批工单、在办工单、本月资金占用、报告导出 | `assessment:write` `order:manage` `report:export` |
+| **decision** 管养决策人员 | 拿钱去修并闭环 | 待审评估、待批/待派发/处置中/待验收工单、未闭环任务、报告导出 | `assessment:write` `order:manage` `order:progress` `report:export` |
 | **viewer** 只读用户 | 只看不动 | 全局看板、地图、统计图表 | 无写权限（任何写操作后端 403） |
 
 权限点 → 角色映射（`backend/app/core/constants.py`，单一事实来源）：
@@ -226,7 +228,7 @@ backend/.venv/Scripts/python.exe backend/scripts/reset_demo.py --accounts
 | `review:write` | | | ✅ | | |
 | `assessment:write` | | | | ✅ | |
 | `order:manage`（建/审/关） | | | | ✅ | |
-| `order:progress`（进度回填） | ✅ | ✅ | | | |
+| `order:progress`（进度回填/处置闭环） | ✅ | | | ✅ | |
 | `report:export` | | | | ✅ | |
 | `ai:report` | ✅ | | ✅ | ✅ | |
 
@@ -243,9 +245,12 @@ backend/.venv/Scripts/python.exe backend/scripts/reset_demo.py --accounts
 影像上传 → 触发 AI 检测 → detections(AI 结果)
         → 人工复核(confirm / modify / reject，留 before/after 快照)
         → 技术状况评估(维度加权定级 I~IV，调用真实知识库生成成因与处治建议)
-        → 工单(approved → dispatched → processing → done → closed，全链路时间线)
+        → 工单(决策人员审批/派发/处置/关闭：approved → dispatched → processing → done → closed，全链路时间线)
+        → 任务闭环(关联工单全部关闭或驳回后自动标记「已闭环」)
         → 报告导出(xlsx)
 ```
+
+巡检操作员只负责巡检作业与视频/影像接入，不参与工单环节；复核人员完成人工复核后，结果与评估流转给管养决策人员，由决策人员编制养护方案并一并执行工单审批、派发、处置完工与关闭。任务不单独维护闭环字段，列表与详情根据关联工单实时计算 `closed_loop / order_count / open_order_count`：存在未关闭（含待验收 `done`）的工单即「未闭环」，全部关闭或驳回自动「已闭环」。
 
 任务状态流转由 `TASK_TRANSITIONS` 状态机约束，非法流转返回 409，并携带当前状态与允许动作。
 
@@ -264,9 +269,9 @@ backend/.venv/Scripts/python.exe backend/scripts/reset_demo.py --accounts
 
 ## 六、AI 服务说明（无模拟）
 
-- **仓库已内置自训练 4 类模型**：`weights/road_damage_4cls_yolov8s_896.onnx`（YOLOv8s + P2 小目标头，896 输入，42 MB），clone 后无需额外下载即可推理；`ai-service/app.py` 的默认 `MODEL_PATH` 就指向它。
+- 默认使用[增强版视觉模型](docs/视觉增强实测.md)，覆盖纵向裂缝、横向裂缝、网裂、坑槽、积水、隧道衬砌裂缝和路面结冰。可切换到四类航拍模型 `weights/road_damage_4cls_yolov8s_896.onnx`。
 - `download_model.py` 下载的是早期开源兜底模型 `weights/uav_its.onnx`（MIT，SHA-256 校验），仅在显式用 `MODEL_PATH` 指定时才生效，不再作为默认权重；来源与适用边界见 [模型来源说明](docs/model-attribution.md)。
-- 自训练权重依赖切块推理（`TILE_SCALE=0.75`）、植被过滤与裂缝方向/共线后处理来达到当前效果，单独拿 onnx 文件自行解码不会有同等召回。
+- 四类航拍权重依赖切块推理（`TILE_SCALE=0.75`）、植被过滤与裂缝方向/共线后处理来达到当前效果，单独拿 onnx 文件自行解码不会有同等召回。
 - 管理员可在模型管理页登记权重指纹，部署后确认与运行中的主模型匹配。图片和视频检测详情保留实际推理的 SHA-256。[训练与验收](docs/detection-coverage.md)
 - **无权重时 `/detect` 返回 503**，正文提示"模型未加载"，前端显示同样文案。**不会随机生成任何检测框。**
 - 影像管理可为单张 JPEG/TIFF 检测指定置信度阈值，留空时使用模型阈值。病害检测列表支持按类别、置信度区间筛选和排序。
@@ -286,7 +291,7 @@ backend/.venv/Scripts/python.exe backend/scripts/reset_demo.py --accounts
 - 页面支持 `?task_id=` 只列该任务作业、`?job_id=` 直达尚未入列表的作业，从任务详情或地图进入时上下文自动带入。
 - 原始视频只保存在 `backend/private_uploads/`，没有公开 URL。重复视频按“任务 + SHA-256”返回 409，失败任务可显式重试；进程重启会把中断任务恢复到可重试状态。
 - Docker 部署使用独立的 `uav_private_videos` 卷持久化原始视频；nginx 接收上限为 1100 MB，前端上传超时为 30 分钟，以覆盖 1024 MB 业务上限及 multipart 开销。
-- 当前没有可用权重（默认 `weights/road_damage_4cls_yolov8s_896.onnx`）时，任务必须如实失败并显示模型未加载，绝不生成假检测框。可运行 `backend\.venv\Scripts\python.exe backend\scripts\smoke_video_model.py` 用上游公开样例验证本地上传和结果落库；脚本会创建一条明确标为“模型联调”的任务记录。
+- 当前没有可用权重（默认 `weights/inspection_7cls.onnx`）时，任务必须如实失败并显示模型未加载，绝不生成假检测框。可运行 `backend\.venv\Scripts\python.exe backend\scripts\smoke_video_model.py` 用上游公开样例验证本地上传和结果落库；脚本会创建一条明确标为“模型联调”的任务记录。
 - 2026-11-04 本机联调：公开样例生成的 2 秒 MP4 已完成真实上传、4 帧采样、4 个阳性关键帧和 7 条坑槽检测记录（任务 #1、视频任务 #1）。这仅证明链路可用；用户自己的无人机录像是否检出，取决于画面、采样间隔和模型适配度。
 - 2026-11-17 本机 RTX 3050 历史验收（旧版 uav_its 模型）：377 张独立 China Drone 测试图上，固定置信度 0.25、IoU 0.5 的检测 F1 从 0.015 提升到 0.642；该版模型测试集 mAP@0.5 为 0.536。完整后端任务处理 300 帧、30 FPS、640×640 的 10 秒测试视频用时 11.35 秒，生成 300 帧带框视频及 5 张阳性关键帧。此速度只代表该本机环境；用户自己的录像仍需验收，且输出不保留原音轨。
 
@@ -298,7 +303,7 @@ backend/.venv/Scripts/python.exe backend/scripts/reset_demo.py --accounts
 LLM_ENABLED=false
 LLM_BASE_URL=https://api.deepseek.com/v1
 LLM_API_KEY=
-LLM_MODEL=deepseek-chat
+LLM_MODEL=deepseek-flash
 LLM_TIMEOUT_SECONDS=40
 ```
 
@@ -308,8 +313,8 @@ LLM_TIMEOUT_SECONDS=40
 
 - 入口：基础数据 → 航线 →「在地图上规划航线」或行内「规划航点」；「地图看板」只读展示路段几何、航线航点与有 GPS 的检测点。
 - 在路段台账的「路段线形」录入 GeoJSON `LineString`，坐标为 WGS-84 的 `[经度, 纬度]`。规划时关联该路段，空航线可沿线形正向或反向生成航点，再在地图上编辑。生成沿用单条航线 500 个航点的上限。
-- 地图看板与航线编辑器使用腾讯地图 JavaScript API GL。请在腾讯位置服务控制台申请浏览器开发者 Key，并为实际访问的站点设置授权域名。本机开发将 `VITE_TENCENT_MAP_KEY=你的Key` 写入 `frontend/.env` 并重启 Vite。Docker Compose 部署将同一变量写入仓库根目录的 `.env`，再运行 `docker compose up -d --build frontend`。这是会随前端代码发送给浏览器的 Key。 [腾讯地图接入文档](https://lbs.qq.com/webApi/javascriptGL/glGuide/glBasic)
-- 库内坐标及导出 KML 使用 WGS-84。腾讯底图使用 GCJ-02，绘制时由 `frontend/src/utils/coords.js` 做近似正向换算，点选和拖动时做反向换算。
+- 地图看板、航线列表、航点编辑器、大屏空间图与轨迹回放统一使用 Leaflet。底图为 Esri 卫星影像，需能访问其瓦片服务；底图不可达时业务数据仍可按坐标绘制。
+- 库内坐标、地图绘制及导出 KML 均使用 WGS-84，点选和拖动不做 GCJ-02 换算。
 - 交互：地图上依次单击生成航点，圆点可拖动微调，支持撤销最后一点、清空、上移/下移、删除，以及逐点编辑动作（过渡 / 拍照 / 录像 / 悬停 / 返航）、相对高度、悬停时长和说明。选中路段后可用其几何画出参考线并自动定位。`base:write` 之外的账号只能查看，画布不写入。
 - 校验与派生都在服务端（`backend/app/services/geo.py`）：航点数 2–500、经纬度范围、相邻完全重复点拒绝、高度 0–500 m、悬停 0–600 s、航线巡航速度 0–30 m/s，动作必须在白名单内，违规返回 400 与中文原因；里程（haversine 折线累加）、航点数、预计航时（`ceil(里程/速度 + 悬停总时长)`）与逐点累计里程/方位角由服务端回填。前端预览使用同一口径，保存后以服务端回填值为准。
 - `PUT /api/routes/{id}` 区分「未提交 waypoints」与「显式空数组」：在台账表单改名称备注不会清空已规划航点，只有航点编辑器提交空列表才清空。
@@ -383,6 +388,18 @@ uav-its-v2/
 
 ## 八、验收自测
 
+可在仓库根目录运行 `python backend/scripts/check_project.py` 作为合并前门禁。执行机需要
+Python 3.11 与两套 Python 服务的依赖、Node.js 22 与前端依赖，以及带 Compose 插件的 Docker CLI。
+Python 测试使用临时 SQLite 和无权重的 AI 测试环境，Compose 校验只解析配置。
+Gitee Go 的仓库构建步骤可以调用同一个入口。若执行机已拉取目标分支，传入 `--base <合并基准提交>` 可检查整个提交差异的空白问题。
+`smoke_test.py` 和 `flow_test.py` 会创建业务数据，应在独立预发库执行。
+
+```sh
+python -m pip install -r backend/requirements.txt -r ai-service/requirements.txt
+npm --prefix frontend ci
+python backend/scripts/check_project.py
+```
+
 ```bash
 cd backend
 .venv/Scripts/python.exe scripts/smoke_test.py   # 接口冒烟：登录/JWT/RBAC/CRUD
@@ -419,7 +436,20 @@ Windows 首次部署运行 `powershell -ExecutionPolicy Bypass -File deploy/up.p
 | frontend (nginx) | 80 / 443（可用 `.env` 的 `HTTP_PORT` / `HTTPS_PORT` 改映射） |
 | backend | 仅容器内 9000 |
 | ai-service | 仅容器内 8000 |
+| video-worker | 无监听端口，后台消费视频任务表 |
 | mysql | 仅容器内 3306 |
+
+Compose 默认采用独立 `video-worker`，后端仍将上传任务写入 MySQL，并与 worker 共用媒体卷。
+API 重启后，worker 继续处理进行中的任务。worker 会回收超过 `VIDEO_WORKER_TIMEOUT_SECONDS`
+（默认 300 秒）没有更新的处理中任务，标为失败，操作员可从详情页走原有重试流程。
+已关联人工复核、评估或工单的结果受原有重试规则保护。模型未就绪时，队列保持等待。
+本机 `start.bat` 保留进程内模式。Compose 如需回切，先停止 `video-worker`，再将
+`VIDEO_WORKER_EXTERNAL=false` 写入 Compose 的 `.env` 并重建后端容器。
+
+`/api/health/live` 检查进程，`/api/health/ready` 检查数据库，管理员可通过
+`/api/health/dependencies` 查看 Redis、AI 模型及视频队列。AI 服务单独提供 `/health/ready`，
+权重未加载时返回 503。使用 `docker compose logs backend video-worker ai-service` 查看日志，
+HTTP 与 AI 调用可按 `request_id` 关联，视频任务可按 `job_id` 查排队时间和处理耗时。
 
 **HTTPS 开关就是证书本身**：把 `fullchain.pem` 与 `privkey.pem` 放进 `deploy/certs/`（该目录内容不入版本库），前端容器启动时自动改用 TLS 模式，80 端口只跳转并保留证书校验路径；目录里没有证书就退回明文 HTTP 模式，仅供内网与整体演示。两种模式共用同一份路由与安全头片段（`deploy/nginx/`），不会行为漂移。
 
@@ -435,6 +465,6 @@ Windows 首次部署运行 `powershell -ExecutionPolicy Bypass -File deploy/up.p
 1. 生产配置校验强制要求至少 32 字符的 JWT 密钥与非开发数据库口令；空库必须提供至少 16 位且含字母、数字的管理员初始口令。
 2. 容器只向公网暴露 nginx 80/443；MySQL、后端和 AI 推理服务只在容器网络访问，nginx 不对外代理 AI 原始接口。
 3. nginx 已内置 TLS（证书存在即启用）、安全响应头（`nosniff` / `SAMEORIGIN` / `Referrer-Policy` / `Permissions-Policy`）、按客户端 IP 的登录与接口限流、隐藏路径拒绝和 429 语义；`Content-Security-Policy` 与 HSTS 默认注释，需按 [生产上线清单](deploy/生产上线清单.md) 第 3、4 节在真实浏览器验证后再开启。仍由部署方负责的是：有效证书与续期、访问控制（账号只发只读或最小权限）、备份与恢复演练、监控告警。表结构由 Alembic 管理：生产容器启动前自动执行 `alembic upgrade head`，结构变更须新增迁移脚本并先在备份库演练。
-4. 模型七类检测的逐类召回率尚未达到需求验收线，检测结果必须人工复核；腾讯地图底图须由部署方提供有效 Key。
+4. 模型七类检测的逐类召回率尚未达到需求验收线，检测结果必须人工复核；卫星底图需要部署环境可访问 Esri 瓦片服务。
 
 崔航 A-R1 至 A-R6 的实现、测试和剩余限制见 [平台与业务流程交付记录](docs/cui-platform-delivery.md)。

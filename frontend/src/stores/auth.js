@@ -3,7 +3,7 @@ import { authApi, metaApi, tokenStore } from '@/api'
 
 export const useAuthStore = defineStore('auth', {
   state: () => ({
-    user: JSON.parse(localStorage.getItem('uav_user') || 'null'),
+    user: JSON.parse(sessionStorage.getItem('uav_user') || 'null'),
     perms: [],
     dict: { categories: [], levels: [], roles: [] },
     demoLoginEnabled: false,
@@ -45,13 +45,13 @@ export const useAuthStore = defineStore('auth', {
       if (me.must_change_password) {
         this.user = me
         this.perms = []
-        localStorage.setItem('uav_user', JSON.stringify(this.user))
+        sessionStorage.setItem('uav_user', JSON.stringify(this.user))
         return this.user
       }
       const perms = await metaApi.myPerms()
       this.user = { ...me, role_name: perms.role_name }
       this.perms = perms.perms
-      localStorage.setItem('uav_user', JSON.stringify(this.user))
+      sessionStorage.setItem('uav_user', JSON.stringify(this.user))
       return this.user
     },
     async loadDict() {

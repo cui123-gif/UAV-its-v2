@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session
 from app.api.pagination import page_params, page_payload
 from app.core.deps import get_current_user, require_perm
 from app.db import get_db
-from app.models import Image, Task
+from app.models import Detection, Image, Task, ReviewSubmission, VideoJobFrame, MaintenanceManual
 from app.services.audit import write_audit
 from app.services.storage import delete_upload, save_upload
 
@@ -60,9 +60,19 @@ async def upload(
 @router.delete("/{pk}")
 def remove(pk: int, request: Request, db: Session = Depends(get_db),
            user=Depends(require_perm("image:write"))):
-    img = db.get(Image, pk)
+    img = db.query(Image).filter_by(id=pk).with_for_update().first()
     if not img:
         raise HTTPException(404, "影像不存在")
+    db.query(Detection).filter_by(image_id=pk).with_for_update().all()
+    from app.services.submission_protection import image_in_submission
+    if db.query(MaintenanceManual.id).join(Detection, Detection.id == MaintenanceManual.detection_id).filter(
+        Detection.image_id == pk).first():
+        raise HTTPException(409, "已有养护手册的证据不可删除")
+    if image_in_submission(db, pk):
+        raise HTTPException(409, "已提交巡检证据不能删除")
+    if db.query(Detection.id).filter(Detection.image_id == pk,
+            Detection.submission_status.in_(("submitted", "returned"))).first() or db.query(ReviewSubmission.id).filter_by(scope="image", scope_id=pk).first() or db.query(VideoJobFrame.id).filter_by(image_id=pk).first():
+        raise HTTPException(409, "已提交证据或视频关键帧不能删除")
     if img.task_id:
         task = db.get(Task, img.task_id)
         if task and task.image_count:

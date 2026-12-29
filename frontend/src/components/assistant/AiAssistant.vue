@@ -87,7 +87,7 @@ const configured = computed(() => statusInfo.value?.llm?.configured === true)
 const statusText = computed(() => {
   if (!statusInfo.value) return '正在检查企业大模型'
   if (!configured.value) return '企业大模型未配置'
-  return `${statusInfo.value.llm.model || '企业大模型'} 已连接`
+  return `${statusInfo.value.llm.model || '企业大模型'} 已配置`
 })
 const visionText = computed(() => statusInfo.value?.vision?.status === 'online' ? '视觉模型在线' : '视觉模型离线')
 

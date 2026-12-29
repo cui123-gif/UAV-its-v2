@@ -6,6 +6,7 @@ from collections import defaultdict, deque
 from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy.orm import Session
 
+from app.api.assessments import lock_assessable_detection
 from app.core.config import get_settings
 from app.core.deps import get_current_user, require_perm
 from app.core.redis_client import get_redis, _key
@@ -440,12 +441,16 @@ def assessment_draft(body: AssessmentDraftIn, request: Request,
                      db: Session = Depends(get_db),
                      user=Depends(require_perm("assessment:write"))):
     _limit(user, "vlm:assess", 5)
-    from app.models import Detection, Assessment
+    from app.models import Assessment
     from app.services.assessment import evaluate
-    det = db.get(Detection, body.detection_id)
-    if det is None:
-        raise HTTPException(404, "检测记录不存在")
-    eval_result = evaluate(db, det)
+    det = lock_assessable_detection(db, body.detection_id, user.role)
+    existing = db.query(Assessment).filter_by(detection_id=det.id).with_for_update().first()
+    if existing:
+        if existing.source != "draft":
+            raise HTTPException(409, "该检测已有正式评估，请在评估列表中查看或调整")
+        return {"draft_id": existing.id, "level": existing.level,
+                "source": "draft", "disclaimer": DISCLAIMER}
+    eval_result = evaluate(det)
     draft = Assessment(
         detection_id=body.detection_id, level=eval_result.get("level"),
         dimensions=json.dumps(eval_result.get("dimensions"), ensure_ascii=False),
@@ -455,7 +460,7 @@ def assessment_draft(body: AssessmentDraftIn, request: Request,
         est_cost=eval_result.get("est_cost"), assessor_id=user.id,
     )
     db.add(draft)
-    db.commit()
+    db.flush()
     write_audit(db, user, "ai:assessment:draft", f"detection:{body.detection_id}", {
         "detection_id": body.detection_id, "level": eval_result.get("level"),
     }, request)
@@ -468,13 +473,12 @@ def assessment_confirm(draft_id: int, request: Request,
                        db: Session = Depends(get_db),
                        user=Depends(require_perm("assessment:write"))):
     from app.models import Assessment
-    draft = db.get(Assessment, draft_id)
+    draft = db.get(Assessment, draft_id, with_for_update=True)
     if draft is None:
         raise HTTPException(404, "草稿不存在")
     if draft.source != "draft":
         raise HTTPException(409, "该评估非草稿状态，无法确认")
     draft.source = "auto"
-    db.commit()
     write_audit(db, user, "ai:assessment:confirm", f"assessment:{draft_id}", {
         "assessment_id": draft_id, "detection_id": draft.detection_id,
     }, request)

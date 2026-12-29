@@ -32,6 +32,13 @@
       <el-descriptions-item label="影像数">{{ task.image_count || 0 }}</el-descriptions-item>
       <el-descriptions-item label="执行设备">{{ task.device?.name || '-' }}</el-descriptions-item>
       <el-descriptions-item label="操作人员">{{ task.operator_name || '-' }}</el-descriptions-item>
+      <el-descriptions-item label="巡检周期">
+        <el-tag v-if="task.stats?.cycle_status" data-testid="task-loop"
+                :type="task.stats?.closed_loop ? 'success' : 'warning'" size="small">
+          {{ cycleLabel(task.stats.cycle_status) }}
+        </el-tag>
+        <span v-else>待核实</span>
+      </el-descriptions-item>
       <el-descriptions-item label="异常原因">{{ task.abort_reason || '-' }}</el-descriptions-item>
       <el-descriptions-item label="取消原因">{{ task.cancel_reason || '-' }}</el-descriptions-item>
       <el-descriptions-item label="说明" :span="3">{{ task.description || '-' }}</el-descriptions-item>
@@ -119,7 +126,7 @@
         </el-table-column>
         <el-table-column label="操作" width="110" fixed="right">
           <template #default="{ row }">
-            <el-button link type="primary" data-testid="job-open" @click.stop="gotoVideoJob(row)">查看结果</el-button>
+            <el-button v-if="auth.can('video:write')" link type="primary" data-testid="job-open" @click.stop="gotoVideoJob(row)">查看结果</el-button>
           </template>
         </el-table-column>
         <template #empty><div class="muted" style="padding:14px 0">该任务暂无视频检测任务</div></template>
@@ -133,6 +140,7 @@
           <div>
             <el-button v-if="auth.can('image:write')" :icon="Upload" data-testid="image-upload"
                        @click="router.push('/images')">上传影像</el-button>
+            <el-button v-if="auth.can('review:submit')" type="primary" :loading="publishing" @click="publishTask">提交本次巡检复核</el-button>
             <el-button v-if="auth.can('detect:trigger')" type="primary" :icon="Aim"
                        :loading="detecting" @click="onDetect">批量检测</el-button>
           </div>
@@ -147,7 +155,7 @@
         <el-table-column prop="detect_status" label="检测状态" width="110" />
         <el-table-column label="病害记录" width="120">
           <template #default="{ row }">
-            <el-button link type="primary" @click="router.push(`/detections?task_id=${task.id}`)">查看</el-button>
+            <el-button v-if="auth.role !== 'reviewer'" link type="primary" @click="router.push(`/detections?task_id=${task.id}`)">查看</el-button>
           </template>
         </el-table-column>
         <template #empty>
@@ -168,7 +176,7 @@ import { onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { Aim, Upload } from '@element-plus/icons-vue'
-import { detectionsApi, tasksApi } from '@/api/business'
+import { detectionsApi, tasksApi, reviewsApi } from '@/api/business'
 import { useAuthStore } from '@/stores/auth'
 
 const route = useRoute()
@@ -176,6 +184,16 @@ const router = useRouter()
 const auth = useAuthStore()
 const task = ref(null)
 const detecting = ref(false)
+const publishing = ref(false)
+async function publishTask() {
+  if(publishing.value) return
+  publishing.value = true
+  try {
+    const result = await reviewsApi.submitResults({scope:'task', scope_id:task.value.id})
+    ElMessage.success(result.already_submitted ? '本次结果已提交' : '巡检成果已提交复核')
+    await load()
+  } finally { publishing.value = false }
+}
 const loading = ref(false)
 const loadError = ref(false)
 
@@ -189,6 +207,7 @@ const stat = (key) => (task.value?.stats?.[key] ?? '-')
 const levelStat = (level) => (task.value?.stats?.level_counts?.[String(level)] ?? '-')
 const statusLabel = (status) => VIDEO_STATUS[status] || status || '-'
 const taskStatusLabel = (status) => TASK_STATUS[status] || status || '-'
+const cycleLabel = (status) => ({ inspection: '巡检未完成', review: '待最终复核', handoff: '待养护清单', repair: '修复未闭环', closed: '周期已闭环' })[status] || '待核实'
 const statusType = (status) => TASK_STATUS_TYPE[status] || 'info'
 
 async function load() {
@@ -204,8 +223,9 @@ async function load() {
   }
 }
 
-function gotoRoute() { if (task.value?.route?.id) router.push(`/map?route=${task.value.route.id}`) }
+function gotoRoute() { if (task.value?.route?.id) router.push(`/routes?selected=${task.value.route.id}`) }
 function gotoVideoJob(row) {
+  if (!auth.can('video:write')) return
   const jobId = typeof row === 'object' ? row.id : row
   router.push(`/video-inspections?task_id=${task.value.id}${jobId ? `&job_id=${jobId}` : ''}`)
 }

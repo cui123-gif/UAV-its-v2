@@ -112,12 +112,13 @@
             <span class="image-state" :class="`is-${row.detect_status}`">{{ stateText(row.detect_status) }}</span>
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="150" fixed="right">
+        <el-table-column label="操作" width="220" fixed="right">
           <template #default="{ row }">
             <el-button v-if="canDetect && row.format !== 'MP4'" link type="primary"
                        :disabled="row.detect_status === 'detecting' || detecting.has(row.id)"
                        @click="onDetect(row)">检测</el-button>
-            <el-button v-if="canWrite" link type="danger" @click="onDelete(row)">删除</el-button>
+            <el-button v-if="canWrite && row.detect_status === 'detected'" :loading="publishing === row.id" link type="primary" @click="publishImage(row)">提交复核</el-button>
+              <el-button v-if="canWrite" link type="danger" @click="onDelete(row)">删除</el-button>
           </template>
         </el-table-column>
         <template #empty>
@@ -223,10 +224,19 @@
 import { computed, onMounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Refresh, Search, UploadFilled } from '@element-plus/icons-vue'
-import { detectionsApi, imagesApi, tasksApi } from '@/api/business'
+import { detectionsApi, imagesApi, tasksApi, reviewsApi } from '@/api/business'
 import { useAuthStore } from '@/stores/auth'
 
 const auth = useAuthStore()
+const publishing = ref(null)
+async function publishImage(row) {
+  if (publishing.value != null) return
+  publishing.value = row.id
+  try {
+    const result = await reviewsApi.submitResults({scope:'image', scope_id:row.id})
+    ElMessage.success(result.already_submitted ? '已提交复核' : '巡检结果已提交复核')
+  } finally { publishing.value = null }
+}
 const canWrite = computed(() => auth.can('image:write'))
 const canDetect = computed(() => auth.can('detect:trigger'))
 

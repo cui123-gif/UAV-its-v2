@@ -89,6 +89,8 @@ def _resolve_references(db: Session, body: TaskIn) -> dict:
 
 
 def _task_payloads(db: Session, rows: list[Task]) -> list[dict]:
+    from app.api.orders import cycle_statuses
+    cycle_by_task = cycle_statuses(db, {row.id for row in rows})
     if not rows:
         return []
     road_ids = list({row.road_id for row in rows if row.road_id})
@@ -106,6 +108,16 @@ def _task_payloads(db: Session, rows: list[Task]) -> list[dict]:
         Detection.task_id.in_([row.id for row in rows])
     ).group_by(Detection.task_id).all()
     detections = {int(key): int(count) for key, count in detection_rows}
+    order_rows = db.query(Detection.task_id, WorkOrder.status).join(
+        WorkOrder, WorkOrder.detection_id == Detection.id
+    ).filter(Detection.task_id.in_([row.id for row in rows])).all()
+    order_totals: dict[int, int] = {}
+    order_open: dict[int, int] = {}
+    for task_id, status in order_rows:
+        key = int(task_id)
+        order_totals[key] = order_totals.get(key, 0) + 1
+        if status not in ("closed", "rejected"):
+            order_open[key] = order_open.get(key, 0) + 1
     payloads = []
     for row in rows:
         payload = row.to_dict()
@@ -120,6 +132,12 @@ def _task_payloads(db: Session, rows: list[Task]) -> list[dict]:
             if row.operator_id in operators else None
         )
         payload["detection_count"] = detections.get(row.id, 0)
+        order_count = order_totals.get(row.id, 0)
+        open_order_count = order_open.get(row.id, 0)
+        payload["order_count"] = order_count
+        payload["open_order_count"] = open_order_count
+        payload["cycle_status"] = cycle_by_task.get(row.id)
+        payload["closed_loop"] = payload["cycle_status"] == "closed"
         payloads.append(payload)
     return payloads
 
@@ -127,7 +145,10 @@ def _task_payloads(db: Session, rows: list[Task]) -> list[dict]:
 def task_statistics(db: Session, task_id: int) -> dict:
     """任务维度的真实统计，空表返回 0，不做任何估算。"""
     review_rows = db.query(Detection.review_status, func.count(Detection.id)).filter(
-        Detection.task_id == task_id).group_by(Detection.review_status).all()
+        Detection.task_id == task_id, Detection.submission_status.in_(("legacy", "submitted"))
+    ).group_by(Detection.review_status).all()
+    not_submitted = db.query(Detection).filter(Detection.task_id == task_id,
+        Detection.submission_status.in_(("draft", "returned"))).count()
     review = {str(status or "pending"): int(count) for status, count in review_rows}
     level_rows = db.query(Detection.level, func.count(Detection.id)).filter(
         Detection.task_id == task_id).group_by(Detection.level).all()
@@ -144,15 +165,20 @@ def task_statistics(db: Session, task_id: int) -> dict:
         if detection_ids else []
     orders = {str(status): int(count) for status, count in order_rows}
     order_count = sum(orders.values())
+    open_order_count = order_count - orders.get("closed", 0) - orders.get("rejected", 0)
+    from app.api.orders import cycle_statuses
+    cycle_status = cycle_statuses(db, {task_id}).get(task_id)
     return {
         "image_count": db.query(func.count(Image.id)).filter(Image.task_id == task_id).scalar() or 0,
-        "detection_count": sum(review.values()),
+        "detection_count": sum(review.values()) + not_submitted,
         "pending_review": review.get("pending", 0),
         "confirmed": review.get("confirmed", 0) + review.get("modified", 0),
         "rejected": review.get("rejected", 0) + review.get("false_positive", 0),
         "assessment_count": int(assessment_count or 0),
         "order_count": order_count,
-        "open_order_count": order_count - orders.get("closed", 0) - orders.get("done", 0),
+        "open_order_count": open_order_count,
+        "cycle_status": cycle_status,
+        "closed_loop": cycle_status == "closed",
         "level_counts": levels,
     }
 
@@ -260,6 +286,8 @@ def transition(pk: int, body: TransitionIn, request: Request,
             if route:
                 values["total_waypoints"] = route.waypoint_count
     elif body.action == "pause":
+        if body.checkpoint_waypoint is None:
+            raise HTTPException(400, "暂停时必须填写断点航点，便于续飞")
         values["checkpoint_waypoint"] = body.checkpoint_waypoint
     elif body.action == "resume":
         if t.checkpoint_waypoint is None:
@@ -307,6 +335,12 @@ def delete_task(pk: int, request: Request, db: Session = Depends(get_db),
         raise HTTPException(404, "任务不存在")
     if t.status != "pending":
         raise HTTPException(400, "仅待执行任务可删除")
+    from app.models import ReviewSubmission, MaintenanceManual
+    if db.query(MaintenanceManual.id).join(Detection, Detection.id == MaintenanceManual.detection_id).filter(Detection.task_id == pk).first():
+        raise HTTPException(409, "已有养护手册的任务不能删除")
+    if db.query(ReviewSubmission.id).filter_by(scope="task", scope_id=pk).first() or db.query(Detection.id).filter(
+        Detection.task_id == pk, Detection.submission_status.in_(("submitted", "returned"))).first():
+        raise HTTPException(409, "已有提交复核记录的任务不能删除")
     db.delete(t)
     write_audit(db, user, "task:delete", t.code, None, request)
     return {"ok": True}

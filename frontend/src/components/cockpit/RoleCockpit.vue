@@ -45,19 +45,16 @@
       <div class="cockpit-center">
         <AerialInspectionScene v-model:playing="playing" v-model:show-detections="showDetections"
           scene-mode="demo" :telemetry="telemetry" :route-points="routePoints" :detections="demoDetections"
-          @select-detection="selected = $event" @open-inspection="$router.push('/video-inspections')" />
+          @select-detection="selected = $event" @open-inspection="$router.push(chain[0].path)" />
         <div class="scene-caption">
-          <span><i class="online-dot" /> 图传链路稳定</span><span>GPS RTK FIX</span><span>航线进度 {{ routeProgress }}%</span>
+          <span>场景演示（非实时图传）</span><span>航线进度 {{ routeProgress }}%</span>
           <b v-if="selected">目标：{{ selected.label }} · 置信度 {{ Math.round(selected.confidence * 100) }}%</b>
         </div>
         <div class="cockpit-chain" aria-label="智能巡检处理链">
-          <button type="button" @click="$router.push('/video-inspections')"><small>01 VIDEO</small><b>飞行视频接入</b><span>上传与任务队列</span></button>
-          <i>→</i>
-          <button type="button" @click="$router.push('/video-inspections')"><small>02 VISION</small><b>病害模型识别</b><span>检测框与关键帧</span></button>
-          <i>→</i>
-          <button type="button" @click="openAssistant"><small>03 COPILOT</small><b>小路 AI 研判</b><span>待连接企业模型</span></button>
-          <i>→</i>
-          <button type="button" @click="$router.push('/orders')"><small>04 CLOSED LOOP</small><b>病害处置闭环</b><span>复核、派单与归档</span></button>
+          <template v-for="(step, i) in chain" :key="step.path">
+            <i v-if="i">→</i>
+            <button type="button" @click="$router.push(step.path)"><b>{{ step.label }}</b><span>{{ step.description }}</span></button>
+          </template>
         </div>
       </div>
 
@@ -99,6 +96,21 @@ import { useLiveClock } from './useLiveClock'
 
 const props = defineProps({ role: { type: String, required: true } })
 const config = computed(() => ROLE_COCKPIT[props.role] || ROLE_COCKPIT.viewer)
+const chain = computed(() => {
+  const step = (path, label, description) => ({ path, label, description })
+  if (props.role === 'reviewer') return [
+    step('/review','接收与复核','确认或修正病害'),
+    step('/review-submissions','复核记录','退回与交接追踪'),
+    step('/maintenance-manuals','递交养护清单','生成、审阅与递交')]
+  if (props.role === 'admin') return [
+    step('/system/models','模型管理','模型版本'),
+    step('/system/users','权限管理','岗位与权限'),
+    step('/system/logs','审计记录','业务操作留痕')]
+  return [step('/tasks','巡检任务','任务与采集'),
+    step('/video-inspections','智能检测','视频与关键帧'),
+    step('/detections','提交复核','检查与移交'),
+    step('/review-submissions','提交记录','跟踪进度')]
+})
 const stats = reactive({ cards: [], tables: [], trends: [], distributions: [], role_desc: '', generated_at: '' })
 const todos = ref([]); const loading = ref(true); const health = ref('checking')
 const statsError = ref(false); const todosError = ref(false)

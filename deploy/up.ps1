@@ -33,7 +33,7 @@ if (-not (Test-Path -LiteralPath $envPath)) {
         ('MYSQL_PASSWORD=' + (New-RandomHex 24))
         ('JWT_SECRET=' + (New-RandomHex 32))
         ('BOOTSTRAP_ADMIN_PASSWORD=' + $adminPassword)
-        'VITE_TENCENT_MAP_KEY='
+        'DEEPSEEK_API_KEY='
     )
     [System.IO.File]::WriteAllLines($envPath, $lines, (New-Object System.Text.UTF8Encoding($false)))
     Write-Host 'Created .env with random credentials. Initial administrator: admin'
@@ -52,9 +52,6 @@ if (-not $httpsPort) { $httpsPort = '443' }
 
 if (-not $tlsReady) {
     Write-Warning 'deploy\certs 下缺少 fullchain.pem / privkey.pem，前端将以明文 HTTP 模式启动。内网演示可接受；公网实例请先放证书，见 deploy\生产上线清单.md 第 3 节。'
-}
-if (-not (Get-DotEnvValue $envPath 'VITE_TENCENT_MAP_KEY')) {
-    Write-Warning 'VITE_TENCENT_MAP_KEY 为空：地图看板与航线规划没有底图，其余页面不受影响。'
 }
 
 Push-Location $repoRoot

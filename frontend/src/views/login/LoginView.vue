@@ -2,7 +2,7 @@
   <main class="login-screen">
     <section class="login-visual">
       <img :src="aerialImage" alt="无人机俯拍森林盘山公路" />
-      <div class="login-visual__overlay" /><div class="login-visual__grid" /><div class="login-visual__scan" />
+      <div class="login-visual__overlay" /><div class="login-visual__grid" />
       <div class="login-brand"><div class="login-brand__mark">U</div><div><b>UAV-ITS</b><small>无人机交通设施智能巡检平台</small></div></div>
       <div class="login-hero">
         <span>INTELLIGENT AERIAL INSPECTION</span>
@@ -10,6 +10,7 @@
         <p>融合无人机影像、AI 智能识别、人工复核、风险评估与养护闭环的交通设施巡检平台</p>
         <div class="hero-features"><span>01 航线规划</span><span>02 智能检测</span><span>03 风险研判</span><span>04 闭环处置</span></div>
       </div>
+      <div class="login-visual__scan" aria-hidden="true" />
       <div class="flight-readout"><strong>场景演示 · 非实时飞控数据</strong><span>ALT <b>86 M</b></span><span>SPD <b>12.4 M/S</b></span><span>GPS <b>RTK FIX</b></span><span>LINK <b>98%</b></span></div>
     </section>
     <section class="login-console"><div class="login-console__inner">

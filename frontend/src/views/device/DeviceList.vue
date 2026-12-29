@@ -1,36 +1,17 @@
 <template>
-  <div class="business-page">
+  <div class="business-page device-page">
     <header class="business-hero device-hero">
-      <div class="device-fx" aria-hidden="true">
-        <svg class="device-fx__swarm" viewBox="0 0 600 140" preserveAspectRatio="xMidYMid meet">
-          <path class="device-fx__links" d="M110 100 L250 54 L380 86 L512 44" />
-          <g class="device-fx__node" style="--d: 0s">
-            <circle class="device-fx__pulse" cx="110" cy="100" r="7" />
-            <circle class="device-fx__dot" cx="110" cy="100" r="3.4" />
-          </g>
-          <g class="device-fx__node" style="--d: .7s">
-            <circle class="device-fx__pulse" cx="250" cy="54" r="7" />
-            <circle class="device-fx__dot" cx="250" cy="54" r="3.4" />
-          </g>
-          <g class="device-fx__node" style="--d: 1.4s">
-            <circle class="device-fx__pulse" cx="380" cy="86" r="7" />
-            <circle class="device-fx__dot" cx="380" cy="86" r="3.4" />
-          </g>
-          <g class="device-fx__node" style="--d: 2.1s">
-            <circle class="device-fx__pulse" cx="512" cy="44" r="7" />
-            <circle class="device-fx__dot" cx="512" cy="44" r="3.4" />
-          </g>
-        </svg>
-      </div>
-      <div>
-        <span class="business-hero__eyebrow">UAV-ITS / DEVICE FLEET</span>
+      <div class="device-hero__intro">
+        <span class="business-hero__eyebrow"><span class="device-live-dot"></span> UAV-ITS / FLEET COMMAND</span>
         <h1>无人机设备管理</h1>
-        <p>维护无人机在册台账，掌握设备型号、运行状态与续航能力，为航线规划、巡检任务和机队调度提供统一依据。</p>
+        <p>统一登记多厂家机型、载荷与维护信息，巡检前快速核对设备状态和出勤条件。</p>
+        <div class="device-hero__labels"><span>机队台账</span><span>任务关联</span><span>维护预警</span></div>
       </div>
       <div class="business-hero__count device-hero__count">
-        <strong>{{ rows.length }}</strong>
-        <span>在册设备</span>
-        <div class="device-hero__readings">
+        <span class="device-hero__count-label">FLEET OVERVIEW / 在册总数</span>
+        <strong>{{ loadError ? '—' : rows.length }}</strong>
+        <span>台无人机设备</span>
+        <div v-if="!loadError" class="device-hero__readings">
           <div><b>{{ statusCounts.idle }}</b><small>空闲</small></div>
           <div><b>{{ statusCounts.maintenance }}</b><small>维护</small></div>
           <div><b>{{ avgEndurance }}</b><small>平均续航</small></div>
@@ -38,8 +19,9 @@
       </div>
     </header>
 
-    <section class="business-stats device-status-strip">
+    <section v-if="!loadError" class="business-stats device-status-strip">
       <div v-for="s in STATUS_META" :key="s.value" class="device-status-strip__item" :class="`is-${s.value}`">
+        <div class="device-status-strip__index">{{ s.code }} <span>●</span></div>
         <div class="device-status-strip__head">
           <span>{{ s.label }}</span>
           <b>{{ statusCounts[s.value] }}</b>
@@ -47,18 +29,18 @@
         <div class="device-status-strip__track">
           <span :style="{ width: statusPercent(statusCounts[s.value]) }"></span>
         </div>
-        <small>占比 {{ statusPercent(statusCounts[s.value]) }} · 共 {{ rows.length }} 台</small>
+        <small>机队占比 {{ statusPercent(statusCounts[s.value]) }}</small>
       </div>
     </section>
 
-    <section class="business-panel">
+    <section class="business-panel device-ledger">
       <div class="business-panel__heading">
-        <div><h2>设备台账</h2><p>按运行状态筛选机队，卡片展示续航与维护信息</p></div>
-        <span class="device-total">共 {{ rows.length }} 台</span>
+        <div><span class="device-section-kicker">EQUIPMENT REGISTER / 设备档案</span><h2>机队设备台账</h2><p>按状态或厂家查找设备，核对载荷、责任人与维护计划</p></div>
+        <span v-if="!loadError" class="device-total"><i></i> 已登记 {{ rows.length }} 台</span>
       </div>
 
       <div class="device-toolbar">
-        <div class="device-filters">
+        <div v-if="!loadError" class="device-filters">
           <button v-for="f in filters" :key="f.value" type="button" class="device-chip"
                   :class="{ 'is-active': filter === f.value }" @click="filter = f.value">
             {{ f.label }}<b>{{ filterCount(f.value) }}</b>
@@ -69,24 +51,50 @@
           <el-button :icon="Refresh" @click="load">刷新</el-button>
         </div>
       </div>
+      <div v-if="!loadError" class="device-search">
+        <el-input v-model="keyword" clearable placeholder="搜索编号、名称、型号或序列号" aria-label="搜索设备" />
+        <el-select v-model="manufacturerFilter" aria-label="筛选厂家">
+          <el-option label="全部厂家" value="all" />
+          <el-option v-for="name in manufacturers" :key="name" :label="name" :value="name" />
+        </el-select>
+      </div>
 
       <div v-if="loadError" class="crud-error">设备数据加载失败 <el-button link type="primary" @click="load">重试</el-button></div>
 
       <div v-loading="loading" class="device-grid-wrap">
-        <div v-if="filteredRows.length" class="device-grid">
+        <div v-if="!loadError && filteredRows.length" class="device-grid">
           <article v-for="row in filteredRows" :key="row.id" class="device-card"
                    :class="[statusClass(row.status), { 'is-overdue': isOverdue(row) }]">
             <header class="device-card__head">
-              <span class="device-card__code">{{ row.code || '未编号' }}</span>
+              <span class="device-card__code">UAV / {{ row.code || '未编号' }}</span>
               <span class="device-pill" :class="statusClass(row.status)">{{ statusLabel(row.status) }}</span>
             </header>
 
+            <div class="device-card__visual" aria-hidden="true">
+              <span class="device-card__visual-caption">AIRCRAFT PROFILE</span>
+              <svg class="device-card__aircraft" viewBox="0 0 220 104" fill="none">
+                <circle cx="110" cy="52" r="42" class="device-card__radar" />
+                <circle cx="110" cy="52" r="27" class="device-card__radar" />
+                <path d="M66 29L91 44M154 29L129 44M66 75L91 60M154 75L129 60" class="device-card__arm" />
+                <rect x="91" y="35" width="38" height="34" rx="12" class="device-card__body" />
+                <path d="M101 42h18l5 14h-28l5-14Z" class="device-card__body-detail" />
+                <path d="M104 69h12l-2 8h-8l-2-8Z" class="device-card__camera" />
+                <circle cx="63" cy="27" r="11" class="device-card__rotor" /><circle cx="157" cy="27" r="11" class="device-card__rotor" />
+                <circle cx="63" cy="77" r="11" class="device-card__rotor" /><circle cx="157" cy="77" r="11" class="device-card__rotor" />
+                <path d="M45 15h12M163 15h12M45 89h12M163 89h12" class="device-card__tick" />
+              </svg>
+              <span class="device-card__visual-corner">{{ row.model || 'MODEL N/A' }}</span>
+            </div>
+
             <h3 class="device-card__name">{{ row.name || '未命名设备' }}</h3>
             <p class="device-card__meta">
+              <span v-if="row.manufacturer">{{ row.manufacturer }}</span>
+              <i v-if="row.manufacturer">·</i>
               <span>{{ row.model || '未填型号' }}</span>
               <i>·</i>
               <span>SN {{ row.sn || '—' }}</span>
             </p>
+            <div class="device-readiness" :class="readinessClass(row)">{{ readinessLabel(row) }}</div>
 
             <div class="device-endurance">
               <div class="device-endurance__label">
@@ -101,13 +109,17 @@
             <div v-if="taskCount(row) !== null" class="device-card__row">
               <span>累计任务</span><b>{{ taskCount(row) }} 次</b>
             </div>
+            <div class="device-card__row"><span>任务载荷</span><b>{{ row.payload || '未登记' }}</b></div>
+            <div class="device-card__row"><span>保管责任人</span><b>{{ row.keeper || '未指定' }}</b></div>
+            <div v-if="row.firmware_version" class="device-card__row"><span>固件版本</span><b>{{ row.firmware_version }}</b></div>
 
             <div v-if="row.last_maintain_at" class="device-card__row" :class="{ 'is-overdue': isOverdue(row) }"
-                 :title="`按 ${MAINTENANCE_CYCLE_DAYS} 天维护周期计算`">
+                 :title="`按 ${maintenanceCycle(row)} 天维护周期计算`">
               <span>最近维护</span>
               <b>
                 {{ row.last_maintain_at }}
                 <em v-if="isOverdue(row)">已超期 {{ overdueDays(row) }} 天</em>
+                <em v-else>下次 {{ nextMaintenance(row) }}</em>
               </b>
             </div>
 
@@ -120,26 +132,28 @@
           </article>
         </div>
 
-        <div v-else class="business-empty">
+        <div v-else-if="!loadError && !loading" class="business-empty">
           <span>◇</span>
           <b>{{ rows.length ? '没有符合筛选的设备' : '暂无无人机设备' }}</b>
-          <p>{{ rows.length ? '请切换状态筛选后重试' : '请按实际在册机队录入设备编号、型号与续航信息' }}</p>
+          <p>{{ rows.length ? '请调整状态、厂家或搜索条件' : '请按实际在册机队录入设备编号、型号与续航信息' }}</p>
           <el-button v-if="!rows.length && canWrite" type="primary" plain @click="openForm()">新增设备</el-button>
         </div>
       </div>
 
-      <div class="business-panel__footer">显示 {{ filteredRows.length }} 台设备 <span>数据仅来自当前系统</span></div>
+      <div v-if="!loadError" class="business-panel__footer">显示 {{ filteredRows.length }} 台设备 <span>数据仅来自当前系统</span></div>
     </section>
 
     <el-dialog v-model="visible" :title="`${form.id ? '编辑' : '新增'}设备`" width="min(520px, 94vw)">
       <el-form :model="form" label-width="100px">
         <el-form-item v-for="f in fields" :key="f.prop" :label="f.label" :required="f.required">
-          <el-select v-if="f.type === 'select'" v-model="form[f.prop]" style="width:100%"
+          <el-date-picker v-if="f.type === 'date'" v-model="form[f.prop]" type="date" value-format="YYYY-MM-DD" placeholder="请选择日期" style="width:100%" />
+          <el-select v-else-if="f.type === 'select'" v-model="form[f.prop]" style="width:100%"
                      :placeholder="'请选择' + f.label">
             <el-option v-for="o in f.options" :key="o.value" :label="o.label" :value="o.value" />
           </el-select>
-          <el-input v-else v-model="form[f.prop]" :type="f.type || 'text'" />
+          <el-input v-else-if="f.type !== 'date'" v-model="form[f.prop]" :type="f.type || 'text'" />
         </el-form-item>
+        <p class="device-form-note">状态由人工维护及任务流转更新；页面未接入无人机实时遥测。</p>
       </el-form>
       <template #footer>
         <el-button @click="visible = false">取消</el-button>
@@ -162,25 +176,33 @@ const rows = ref([])
 const loading = ref(false)
 const loadError = ref(false)
 const filter = ref('all')
+const keyword = ref('')
+const manufacturerFilter = ref('all')
 const visible = ref(false)
 const form = reactive({})
 
 const canWrite = computed(() => auth.can('base:write'))
 
 const STATUS_META = [
-  { value: 'idle', label: '空闲' },
-  { value: 'flying', label: '飞行中' },
-  { value: 'maintenance', label: '维护中' },
-  { value: 'retired', label: '已退役' },
+  { value: 'idle', label: '空闲', code: '01 / READY' },
+  { value: 'flying', label: '飞行中', code: '02 / ACTIVE' },
+  { value: 'maintenance', label: '维护中', code: '03 / SERVICE' },
+  { value: 'retired', label: '已退役', code: '04 / RETIRED' },
 ]
 
 const fields = [
   { prop: 'code', label: '设备编号', required: true },
   { prop: 'name', label: '设备名称', required: true },
   { prop: 'model', label: '型号' },
+  { prop: 'manufacturer', label: '厂家' },
   { prop: 'sn', label: '序列号' },
+  { prop: 'payload', label: '任务载荷' },
+  { prop: 'firmware_version', label: '固件版本' },
+  { prop: 'keeper', label: '保管责任人' },
   { prop: 'status', label: '状态', type: 'select', options: STATUS_META },
   { prop: 'max_endurance_min', label: '续航(分钟)', type: 'number' },
+  { prop: 'last_maintain_at', label: '最近维护', type: 'date' },
+  { prop: 'maintenance_cycle_days', label: '维护周期(天)', type: 'number' },
   { prop: 'remark', label: '备注', type: 'textarea' },
 ]
 
@@ -206,6 +228,7 @@ const avgEndurance = computed(() => {
 const maxEndurance = computed(() => Math.max(0, ...rows.value.map((row) => Number(row.max_endurance_min) || 0)))
 
 const hasMaintainInfo = computed(() => rows.value.some((row) => row.last_maintain_at))
+const manufacturers = computed(() => [...new Set(rows.value.map((row) => row.manufacturer).filter(Boolean))].sort())
 
 const filters = computed(() => {
   const list = [{ value: 'all', label: '全部' }, ...STATUS_META]
@@ -214,9 +237,12 @@ const filters = computed(() => {
 })
 
 const filteredRows = computed(() => {
-  if (filter.value === 'all') return rows.value
-  if (filter.value === 'overdue') return rows.value.filter(isOverdue)
-  return rows.value.filter((row) => row.status === filter.value)
+  const query = keyword.value.trim().toLocaleLowerCase()
+  return rows.value.filter((row) => {
+    if (filter.value === 'overdue' ? !isOverdue(row) : filter.value !== 'all' && row.status !== filter.value) return false
+    if (manufacturerFilter.value !== 'all' && row.manufacturer !== manufacturerFilter.value) return false
+    return !query || [row.code, row.name, row.model, row.sn].some((value) => String(value || '').toLocaleLowerCase().includes(query))
+  })
 })
 
 function statusPercent(count) {
@@ -268,7 +294,28 @@ function overdueDays(row) {
   const now = new Date()
   const today = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate())
   const elapsed = Math.floor((today - maintainedAt) / DAY_MS)
-  return Math.max(0, elapsed - MAINTENANCE_CYCLE_DAYS)
+  return Math.max(0, elapsed - maintenanceCycle(row))
+}
+
+function maintenanceCycle(row) {
+  return Number(row.maintenance_cycle_days) > 0 ? Number(row.maintenance_cycle_days) : MAINTENANCE_CYCLE_DAYS
+}
+
+function nextMaintenance(row) {
+  const maintainedAt = parseDate(row.last_maintain_at)
+  return maintainedAt === null ? '—' : new Date(maintainedAt + maintenanceCycle(row) * DAY_MS).toISOString().slice(0, 10)
+}
+
+function readinessClass(row) {
+  return row.status === 'idle' && row.last_maintain_at && !isOverdue(row) ? 'is-ready' : 'is-attention'
+}
+
+function readinessLabel(row) {
+  if (row.status === 'retired') return '已退役 · 不可安排任务'
+  if (row.status === 'maintenance') return '维护中 · 暂不可出勤'
+  if (row.status === 'flying') return '执行中 · 请核对当前任务'
+  if (isOverdue(row)) return '维护超期 · 出勤前需检查'
+  return row.last_maintain_at ? '空闲 · 维护周期内' : '空闲 · 维护记录待补充'
 }
 
 function isOverdue(row) {
@@ -299,6 +346,9 @@ function openForm(row) {
 async function submit() {
   const result = prepareCrudPayload(form, fields)
   if (result.error) return ElMessage.warning(result.error)
+  if (result.data.maintenance_cycle_days !== null && result.data.maintenance_cycle_days !== undefined && result.data.maintenance_cycle_days < 1) return ElMessage.warning('维护周期至少为 1 天')
+  if (result.data.max_endurance_min !== null && result.data.max_endurance_min !== undefined && result.data.max_endurance_min < 1) return ElMessage.warning('续航至少为 1 分钟')
+  if (result.data.last_maintain_at && parseDate(result.data.last_maintain_at) > Date.now()) return ElMessage.warning('最近维护日期不能晚于今天')
   try {
     if (form.id) await devicesApi.update(form.id, result.data)
     else await devicesApi.create(result.data)
@@ -323,6 +373,13 @@ onMounted(load)
 </script>
 
 <style scoped>
+.device-search { display: flex; gap: 10px; margin: -5px 0 17px; }
+.device-search .el-input { max-width: 340px; }
+.device-search .el-select { width: 170px; }
+.device-readiness { padding: 6px 9px; border-radius: 6px; font-size: 11px; }
+.device-readiness.is-ready { background: rgba(70, 226, 168, .1); color: #70e8b8; }
+.device-readiness.is-attention { background: rgba(255, 176, 84, .1); color: #ffc57c; }
+.device-form-note { margin: 0 0 4px 100px; color: #829db0; font-size: 12px; line-height: 1.5; }
 .device-hero__count { min-width: 168px; }
 .device-hero__readings { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; margin-top: 10px; padding-top: 9px; border-top: 1px solid #2b6480; }
 .device-hero__readings > div { min-width: 0; text-align: center; }
@@ -483,9 +540,142 @@ onMounted(load)
 @media (max-width: 1000px) {
   .device-fx__swarm { width: 60%; right: -6%; opacity: .5; }
 }
+@media (max-width: 600px) {
+  .device-search { flex-wrap: wrap; }
+  .device-search .el-input, .device-search .el-select { width: 100%; max-width: none; }
+  .device-form-note { margin-left: 0; }
+}
 @media (prefers-reduced-motion: reduce) {
   .device-fx__links,
   .device-fx__pulse,
   .device-fx__dot { animation: none; }
+}
+
+/* 指挥中心视觉层：所有指标仍来自设备台账 */
+.device-page { gap: 14px; }
+.device-page .device-hero {
+  min-height: 246px;
+  padding: 30px 34px;
+  border: 1px solid #397c9b;
+  border-radius: 12px;
+  background:
+    linear-gradient(90deg, rgba(3, 17, 32, .96) 0%, rgba(4, 25, 43, .89) 36%, rgba(5, 29, 47, .22) 72%, rgba(3, 19, 32, .38) 100%),
+    url('@/assets/device-hero-drone-v2.jpg') center 47% / cover no-repeat;
+  box-shadow: inset 0 1px rgba(127, 226, 255, .28), 0 18px 34px rgba(1, 12, 24, .24);
+}
+.device-page .device-hero::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, transparent 0 49%, rgba(83, 202, 239, .13) 49.1%, transparent 49.2%),
+              repeating-linear-gradient(0deg, transparent 0 24px, rgba(109, 207, 237, .035) 25px);
+  pointer-events: none;
+}
+.device-page .device-hero::after {
+  left: 0; right: 0; height: 3px;
+  background: linear-gradient(90deg, #29c6f3 0 18%, transparent 18% 75%, #38d5eb 75% 100%);
+  box-shadow: 0 0 16px rgba(45, 200, 246, .6);
+}
+.device-page .device-hero__intro { max-width: 570px; }
+.device-page .business-hero__eyebrow {
+  display: inline-flex; align-items: center; gap: 9px;
+  color: #78e9fb; font-size: 11px; font-weight: 700; letter-spacing: 2.1px;
+}
+.device-live-dot { width: 7px; height: 7px; border-radius: 50%; background: #55dfff; box-shadow: 0 0 0 4px rgba(85, 223, 255, .13), 0 0 13px #55dfff; }
+.device-page .business-hero h1 { margin: 18px 0 9px; font-size: clamp(28px, 3vw, 40px); font-weight: 750; letter-spacing: 2px; text-shadow: 0 2px 20px rgba(3, 12, 25, .7); }
+.device-page .business-hero p { max-width: 480px; color: #b1d0df; font-size: 13px; }
+.device-hero__labels { display: flex; gap: 8px; margin-top: 20px; }
+.device-hero__labels span { padding: 5px 11px; border: 1px solid rgba(82, 192, 230, .35); border-radius: 3px; background: rgba(7, 42, 64, .62); color: #a7e4f6; font-size: 11px; letter-spacing: 1px; }
+.device-page .device-hero__count { min-width: 214px; padding: 16px 18px; border: 1px solid rgba(96, 203, 239, .48); border-radius: 6px; background: rgba(3, 24, 42, .79); box-shadow: inset 0 1px rgba(157, 233, 255, .13), 0 12px 28px rgba(0, 12, 23, .42); backdrop-filter: blur(6px); }
+.device-hero__count-label { display: block; color: #79bcd3 !important; font-size: 10px !important; font-weight: 700; letter-spacing: 1.4px; }
+.device-page .device-hero__count strong { margin: 5px 0 -3px; color: #fff; font-size: 48px; line-height: 1.15; font-variant-numeric: tabular-nums; text-shadow: 0 0 25px rgba(60, 216, 251, .54); }
+.device-page .device-hero__count > span:not(.device-hero__count-label) { color: #a9d6e5; }
+.device-page .device-hero__readings { border-top-color: rgba(94, 184, 216, .36); }
+
+.device-page .device-status-strip { gap: 12px; }
+.device-page .device-status-strip__item {
+  min-height: 132px; padding: 17px 18px 15px;
+  border: 1px solid #245b78; border-radius: 6px;
+  background: radial-gradient(circle at 100% 0, rgba(44, 185, 224, .13), transparent 44%), linear-gradient(135deg, #0b304a, #071d32);
+  box-shadow: inset 0 1px rgba(124, 220, 248, .1), 0 8px 20px rgba(1, 11, 25, .18);
+}
+.device-page .device-status-strip__item::before { content: ''; position: absolute; top: 0; left: 0; width: 41px; height: 2px; background: #49d9f6; box-shadow: 0 0 11px rgba(73, 217, 246, .75); }
+.device-page .device-status-strip__item.is-maintenance::before { background: #f8b765; box-shadow: 0 0 11px rgba(248, 183, 101, .65); }
+.device-page .device-status-strip__item.is-retired::before { background: #8da8bd; box-shadow: none; }
+.device-status-strip__index { display: flex; justify-content: space-between; margin-bottom: 5px; color: #649bb5; font-size: 10px; font-weight: 700; letter-spacing: 1px; }
+.device-status-strip__index span { color: #4acfe6; font-size: 7px; text-shadow: 0 0 9px currentColor; }
+.device-page .device-status-strip__item.is-maintenance .device-status-strip__index span { color: #f8b765; }
+.device-page .device-status-strip__item.is-retired .device-status-strip__index span { color: #839bad; }
+.device-page .device-status-strip__head span { color: #a9c9d9; font-size: 12px; }
+.device-page .device-status-strip__head b { color: #f4fcff; font-size: 32px; line-height: 1; font-variant-numeric: tabular-nums; }
+.device-page .device-status-strip__track { height: 4px; margin: 14px 0 9px; }
+.device-page .device-status-strip__item small { color: #8db2c6; font-size: 11px; }
+
+.device-page .device-ledger { position: relative; padding: 23px; border: 1px solid #2c617e; border-radius: 7px; background: linear-gradient(155deg, #0a2941, #071c30 70%); box-shadow: inset 0 1px rgba(130, 224, 248, .1), 0 18px 36px rgba(0, 9, 23, .2); }
+.device-page .device-ledger::before, .device-page .device-ledger::after { content: ''; position: absolute; width: 20px; height: 20px; pointer-events: none; }
+.device-page .device-ledger::before { top: -1px; left: -1px; border-top: 2px solid #64dcf6; border-left: 2px solid #64dcf6; }
+.device-page .device-ledger::after { bottom: -1px; right: -1px; border-bottom: 2px solid #64dcf6; border-right: 2px solid #64dcf6; }
+.device-page .business-panel__heading { margin-bottom: 20px; padding-bottom: 18px; border-bottom-color: #285571; }
+.device-section-kicker { display: block; margin-bottom: 7px; color: #5cd9f3; font-size: 10px; font-weight: 700; letter-spacing: 1.5px; }
+.device-page .business-panel__heading h2 { margin-bottom: 5px; color: #f3fbff; font-size: 20px; letter-spacing: .5px; }
+.device-page .business-panel__heading p { color: #87acc2; font-size: 12px; }
+.device-page .device-total { display: flex; align-items: center; gap: 8px; padding: 7px 11px; border: 1px solid #28536d; border-radius: 3px; background: #0a3049; color: #b5dfed; font-size: 11px; white-space: nowrap; }
+.device-total i { width: 6px; height: 6px; border-radius: 50%; background: #51d6eb; box-shadow: 0 0 10px #51d6eb; }
+.device-page .device-toolbar { margin-bottom: 14px; }
+.device-page .device-chip { border-radius: 4px; background: #0b2b43; }
+.device-page .device-chip.is-active { box-shadow: inset 0 -2px #47cee9, 0 0 12px rgba(55, 183, 222, .13); }
+.device-page .device-search { margin: 0 0 20px; }
+.device-page .device-search :deep(.el-input__wrapper), .device-page .device-search :deep(.el-select__wrapper) { min-height: 37px; border-radius: 4px; background: #081f33; box-shadow: inset 0 0 0 1px #2b5b76; }
+
+.device-page .device-grid { grid-template-columns: repeat(auto-fill, minmax(310px, 1fr)); gap: 16px; }
+.device-page .device-card { gap: 9px; padding: 15px 16px 13px; border: 1px solid #2b5b76; border-radius: 6px; background: linear-gradient(145deg, #10324b, #092137 78%); box-shadow: inset 0 1px rgba(128, 218, 247, .1), 0 8px 20px rgba(0, 10, 24, .14); }
+.device-page .device-card::before { content: ''; position: absolute; top: 0; left: 0; width: 28%; height: 2px; background: #45d0f3; box-shadow: 0 0 10px rgba(69, 208, 243, .6); }
+.device-page .device-card.is-maintenance::before { background: #e8af71; box-shadow: none; }
+.device-page .device-card.is-retired::before { background: #88a2b2; box-shadow: none; }
+.device-page .device-card.is-overdue::before { background: #ff8da2; box-shadow: none; }
+.device-page .device-card:hover { transform: translateY(-3px); border-color: #58b7d7; box-shadow: 0 16px 30px rgba(0, 13, 28, .34), inset 0 1px rgba(128, 218, 247, .14); }
+.device-page .device-card__code { color: #86b4c9; font-size: 10px; font-weight: 700; letter-spacing: 1.1px; }
+.device-card__visual { position: relative; display: grid; place-items: center; height: 108px; margin: 2px 0 3px; overflow: hidden; border: 1px solid #255470; border-radius: 4px; background: radial-gradient(circle at 50% 50%, rgba(50, 187, 224, .14), transparent 45%), repeating-linear-gradient(0deg, transparent 0 20px, rgba(111, 200, 231, .045) 21px), repeating-linear-gradient(90deg, transparent 0 20px, rgba(111, 200, 231, .045) 21px), #09273d; }
+.device-card__visual::before, .device-card__visual::after { content: ''; position: absolute; width: 12px; height: 12px; border-color: #57cee9; opacity: .8; }
+.device-card__visual::before { top: 5px; left: 5px; border-top: 1px solid; border-left: 1px solid; }
+.device-card__visual::after { right: 5px; bottom: 5px; border-right: 1px solid; border-bottom: 1px solid; }
+.device-card__visual-caption, .device-card__visual-corner { position: absolute; z-index: 1; color: #5c9cb9; font-size: 9px; font-weight: 700; letter-spacing: 1px; }
+.device-card__visual-caption { top: 8px; right: 9px; }
+.device-card__visual-corner { bottom: 8px; left: 10px; max-width: 54%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.device-card__aircraft { width: 210px; height: 100px; filter: drop-shadow(0 0 8px rgba(59, 210, 249, .4)); }
+.device-card__radar { stroke: rgba(79, 190, 224, .25); stroke-width: 1; stroke-dasharray: 3 5; }
+.device-card__arm { stroke: #70d9ef; stroke-width: 9; stroke-linecap: round; }
+.device-card__body { fill: #0b3d56; stroke: #a0eeff; stroke-width: 2; }
+.device-card__body-detail { fill: rgba(91, 212, 242, .27); stroke: #6ad4ee; }
+.device-card__camera { fill: #36badf; stroke: #b7f5ff; }
+.device-card__rotor { fill: rgba(15, 73, 98, .7); stroke: #75dced; stroke-width: 2; }
+.device-card__tick { stroke: #5db7d3; stroke-width: 1.5; }
+.device-page .device-card__name { font-size: 17px; letter-spacing: .3px; }
+.device-page .device-card__meta { margin: -2px 0 1px; color: #94b8ca; font-size: 11px; }
+.device-page .device-readiness { border-left: 2px solid currentColor; border-radius: 2px; font-size: 11px; }
+.device-page .device-endurance { padding: 10px 11px; border: 1px solid #234b65; border-radius: 3px; background: rgba(3, 24, 41, .42); }
+.device-page .device-card__row { padding-top: 8px; border-top-color: #28506a; color: #92b3c6; font-size: 11px; }
+.device-page .device-card__row b { color: #d0e7f0; font-size: 11px; }
+.device-page .device-card__actions { border-top-color: #2a5069; }
+.device-page .device-card__actions :deep(.el-button) { font-weight: 700; }
+
+@media (max-width: 1050px) {
+  .device-page .device-hero { background-position: 62% center; }
+  .device-page .device-hero__count { min-width: 184px; }
+}
+@media (max-width: 760px) {
+  .device-page .device-hero { min-height: 220px; padding: 24px; background-position: 62% center; }
+  .device-page .device-status-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .device-page .device-ledger { padding: 16px; }
+}
+@media (max-width: 520px) {
+  .device-page .device-hero { background-position: 69% center; }
+  .device-page .device-hero__labels { flex-wrap: wrap; }
+  .device-page .device-status-strip { gap: 8px; }
+  .device-page .device-status-strip__item { min-height: 116px; padding: 13px; }
+  .device-page .device-status-strip__head b { font-size: 26px; }
+  .device-page .business-panel__heading { align-items: flex-start; gap: 9px; }
+  .device-page .device-total { display: none; }
+  .device-page .device-grid { grid-template-columns: 1fr; }
 }
 </style>

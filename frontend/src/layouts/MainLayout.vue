@@ -35,7 +35,7 @@
             <el-icon><component :is="isViewerScreen && !viewerNavOpen && !mobileOpen ? Expand : Fold" /></el-icon>
             <span v-if="isViewerScreen" class="viewer-nav-label">目录</span>
           </button>
-          <div class="header-context"><span>{{ roleTitle }}</span><el-breadcrumb separator="/"><el-breadcrumb-item to="/home">工作台</el-breadcrumb-item><el-breadcrumb-item v-if="currentTitle !== '专属工作台'">{{ currentTitle }}</el-breadcrumb-item></el-breadcrumb></div>
+          <div class="header-context"><span>{{ roleTitle }}</span><el-breadcrumb separator="/"><el-breadcrumb-item to="/home">工作台</el-breadcrumb-item><el-breadcrumb-item v-if="currentTitle !== homeTitle">{{ currentTitle }}</el-breadcrumb-item></el-breadcrumb></div>
         </div>
         <el-input v-model="search" class="shell-search" placeholder="搜索菜单与功能" clearable @focus="searchOpen = true" />
         <div v-if="searchOpen" class="shell-search-results">
@@ -44,9 +44,9 @@
           <button class="shell-search-close" @click="searchOpen = false">关闭搜索</button>
         </div>
         <div class="user-box">
-          <button class="ai-header-button" aria-label="打开小路 AI 助手" @click="openAssistant"><span class="ai-status-dot" :class="{ online: aiConfigured }" />小路 AI <small>{{ aiConfigured ? '已连接' : '未配置' }}</small></button>
+          <button class="ai-header-button" aria-label="打开小路 AI 助手" @click="openAssistant"><span class="ai-status-dot" :class="{ online: aiConfigured }" />小路 AI <small>{{ aiConfigured ? '已配置' : '未配置' }}</small></button>
           <el-badge :value="todoCount" :hidden="!todoCount" :max="99">
-            <el-button :icon="Bell" circle size="small" @click="loadTodos" title="我的待办" />
+            <el-button :icon="Bell" circle size="small" @click="loadTodos(true)" title="我的待办" />
           </el-badge>
           <span class="role-badge" :style="{ background: roleColor }">{{ auth.roleName }}</span>
           <span>{{ auth.user?.real_name || auth.user?.username }}</span>
@@ -99,7 +99,7 @@
 </template>
 
 <script setup>
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, h, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { ArrowDown, Bell, Expand, Fold, Key, SwitchButton, User } from '@element-plus/icons-vue'
@@ -120,11 +120,11 @@ const ROLE_COLOR = {
 }
 const HOME_TITLE = {
   admin: '系统管理视角', operator: '巡检作业视角', reviewer: '结果复核视角',
-  decision: '养护决策视角', viewer: '公开查看视角',
+  decision: '养护决策视角', viewer: '动态查看视角',
 }
 
 const menus = computed(() => menuOfRole(auth.role))
-const isViewerScreen = computed(() => route.name === 'home' && auth.role === 'viewer')
+const isViewerScreen = computed(() => route.name === 'screen' && auth.role === 'viewer')
 const roleColor = computed(() => ROLE_COLOR[auth.role] || '#1a73e8')
 const roleTitle = computed(() => HOME_TITLE[auth.role] || '工作台')
 const mustChange = computed(() => auth.user?.must_change_password === true)
@@ -142,8 +142,9 @@ const navButtonLabel = computed(() => {
 const search = ref('')
 const searchOpen = ref(false)
 const aiConfigured = ref(false)
-const tabs = ref([{ path: '/home', title: '专属工作台' }])
+const tabs = ref([])
 const flatMenus = computed(() => menus.value.flatMap((item) => item.children || [item]))
+const homeTitle = computed(() => flatMenus.value.find((item) => item.path === '/home')?.title || '专属工作台')
 const currentTitle = computed(() => flatMenus.value.find((item) => route.path === item.path || route.path.startsWith(`${item.path}/`))?.title || route.meta.title || '工作台')
 const searchResults = computed(() => flatMenus.value.filter((item) => !search.value || item.title.includes(search.value.trim())).slice(0, 8))
 function goTo(path) { searchOpen.value = false; mobileOpen.value = false; router.push(path) }
@@ -164,13 +165,24 @@ watch(() => route.path, (path) => {
   viewerNavOpen.value = false
 }, { immediate: true })
 
-async function loadTodos() {
+async function loadTodos(show = false) {
   try {
     const data = await request.get('/dashboard/todos')
-    todoCount.value = (data.items || []).reduce((s, i) => s + (i.count || 1), 0)
+    // Urgent reviews are already included in review_pending.
+    todoCount.value = (data.items || []).reduce((sum, item) =>
+      item.type === 'review_urgent' ? sum : sum + (item.count || 1), 0)
+    if (!show) return
     if (todoCount.value) {
-      const lines = (data.items || []).map((i) => `${i.title}：${i.count || 1}`).join('<br/>')
-      ElMessageBox.alert(lines, '我的待办', { dangerouslyUseHTMLString: true, confirmButtonText: '知道了' }).catch(() => {})
+      const links = (data.items || []).map(item => h('button', {
+        type: 'button',
+        style: 'display:block;width:100%;text-align:left;padding:10px;cursor:pointer;color:#1677c8;background:transparent;border:0',
+        onClick: () => {
+          ElMessageBox.close()
+          if (route.path === item.link) window.dispatchEvent(new Event('refresh-worklist'))
+          else router.push(item.link)
+        },
+      }, `${item.title}（${item.count || 1}） →`))
+      ElMessageBox.alert(h('div', links), '我的待办').catch(() => {})
     } else {
       ElMessage.success('当前没有待办事项')
     }
@@ -212,9 +224,19 @@ function beforePwdClose(done) {
 onMounted(() => {
   aiApi.status().then((state) => { aiConfigured.value = state.llm?.configured === true }).catch(() => {})
   if (mustChange.value) pwdVisible.value = true
-  request.get('/dashboard/todos').then((d) => {
-    todoCount.value = (d.items || []).reduce((s, i) => s + (i.count || 1), 0)
-  }).catch(() => {})
+  refreshTodos()
+  if (['operator', 'reviewer', 'decision'].includes(auth.role)) {
+    timer = setInterval(refreshTodos, 15000)
+    window.addEventListener('focus', refreshTodos)
+  }
+})
+let timer
+function refreshTodos() {
+  if (!document.hidden && !mustChange.value && auth.user) loadTodos()
+}
+onUnmounted(() => {
+  clearInterval(timer)
+  window.removeEventListener('focus', refreshTodos)
 })
 </script>
 

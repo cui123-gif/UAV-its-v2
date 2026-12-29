@@ -24,6 +24,9 @@
             <el-select v-model="form.road_id" clearable placeholder="选择路段，可留空" style="width:100%">
               <el-option v-for="r in roads" :key="r.id" :label="r.name" :value="r.id" />
             </el-select>
+            <el-checkbox v-if="syncRoadLabel" v-model="syncRoad" style="margin-top:6px">
+              {{ syncRoadLabel }}
+            </el-checkbox>
           </el-form-item>
           <el-form-item label="飞行高度 m">
             <el-input-number v-model="form.altitude_m" :min="0" :max="500" :step="5" placeholder="如 80" />
@@ -76,11 +79,11 @@
           <el-button size="small" :disabled="!canWrite || !waypoints.length" @click="undoLast">撤销最后一点</el-button>
           <el-button size="small" :disabled="!canWrite || !waypoints.length" @click="clearAll">清空航点</el-button>
           <el-button size="small" :disabled="!mapReady || !linkedRoadPoints.length" @click="locateRoad">以选中路段中心定位</el-button>
-          <span class="planner__coord">腾讯地图 · GCJ-02，航点以 WGS-84 保存</span>
+          <span class="planner__coord">Leaflet 卫星影像 · WGS-84，航点以 WGS-84 保存</span>
         </div>
         <div v-if="mapError" class="planner__warn" role="alert">
           {{ mapError }}
-          <el-button v-if="canRetryMap" size="small" link @click="initMap">重试</el-button>
+          <el-button size="small" link @click="initMap">重试</el-button>
         </div>
         <div ref="mapEl" v-show="!mapError" class="planner__canvas" />
         <p v-if="mapReady && !waypoints.length" class="planner__overlay">
@@ -104,9 +107,9 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
-import { routesApi } from '@/api/business'
+import { roadsApi, routesApi } from '@/api/business'
 import { pathDistanceKm } from '@/utils/coords'
-import { createTencentMap } from '@/utils/tencentMap'
+import { createImageryMap } from '@/utils/imageryMap'
 
 const props = defineProps({
   route: { type: Object, default: null },
@@ -128,12 +131,12 @@ const MAX_WAYPOINTS = 500
 const mapEl = ref(null)
 const mapReady = ref(false)
 const mapError = ref('')
-const canRetryMap = Boolean(import.meta.env.VITE_TENCENT_MAP_KEY?.trim())
 const waypoints = ref([])
 const selected = ref(null)
 const saving = ref(false)
 const downloading = ref(false)
 const form = reactive({ code: '', name: '', road_id: null, altitude_m: null, speed_ms: null, remark: '' })
+const syncRoad = ref(true)
 
 let map = null
 let routeLayer = null
@@ -153,6 +156,12 @@ const roleOf = (i) => {
 }
 
 const linkedRoad = computed(() => props.roads.find((r) => r.id === form.road_id) || null)
+const syncRoadLabel = computed(() => {
+  if (!props.canWrite || waypoints.value.length < 2) return ''
+  if (!form.road_id) return '同步在「路段管理」生成对应路段（含地图坐标）'
+  if (linkedRoad.value && !linkedRoad.value.geometry) return '将航线坐标回填到所选路段'
+  return ''
+})
 const linkedRoadPoints = computed(() => {
   const geometry = linkedRoad.value?.geometry
   const coords = geometry?.type === 'LineString' ? geometry.coordinates : null
@@ -326,15 +335,56 @@ function payload() {
   }
 }
 
+async function ensureSyncedRoad(body) {
+  if (!syncRoad.value || !syncRoadLabel.value) return null
+  const geometry = {
+    type: 'LineString',
+    coordinates: waypoints.value.map((w) => [round7(w.lng), round7(w.lat)]),
+  }
+  if (!body.road_id) {
+    const baseCode = `RD-${body.code}`.slice(0, 40)
+    const exists = props.roads.some((r) => r.code === baseCode)
+    const code = exists ? `${baseCode.slice(0, 35)}-${Date.now().toString().slice(-4)}` : baseCode
+    const createdRoad = await roadsApi.create({
+      code,
+      name: body.name,
+      length_km: distanceKm.value || null,
+      geometry,
+      status: 'in_use',
+    })
+    body.road_id = createdRoad.id
+    return 'created'
+  }
+  if (linkedRoad.value && !linkedRoad.value.geometry) {
+    const r = linkedRoad.value
+    await roadsApi.update(r.id, {
+      code: r.code,
+      name: r.name,
+      road_class: r.road_class ?? null,
+      start_stake: r.start_stake ?? null,
+      end_stake: r.end_stake ?? null,
+      length_km: r.length_km ?? (distanceKm.value || null),
+      geometry,
+      region: r.region ?? null,
+      status: r.status || 'in_use',
+    })
+    return 'updated'
+  }
+  return null
+}
+
 async function save() {
   if (blockedReason.value) return ElMessage.warning(blockedReason.value)
   saving.value = true
   try {
     const body = payload()
+    const syncState = await ensureSyncedRoad(body)
     const saved = props.route?.id
       ? await routesApi.update(props.route.id, body)
       : await routesApi.create(body)
-    ElMessage.success('航线已保存，里程与时长由服务端回填')
+    if (syncState === 'created') ElMessage.success('航线已保存，并已同步生成对应路段记录')
+    else if (syncState === 'updated') ElMessage.success('航线已保存，并已回填所选路段坐标')
+    else ElMessage.success('航线已保存，里程与时长由服务端回填')
     emit('saved', saved)
   } catch { /* 服务端校验提示由请求拦截器统一给出 */ } finally { saving.value = false }
 }
@@ -356,7 +406,7 @@ async function downloadKml() {
 async function initMap() {
   mapError.value = ''
   try {
-    const instance = await createTencentMap(mapEl.value, { zoom: 12, onClick: addWaypoint })
+    const instance = createImageryMap(mapEl.value, { zoom: 12, center: { lat: 25.04, lng: 102.71 }, onClick: addWaypoint })
     if (disposed) { instance.destroy(); return }
     map = instance
     guideLayer = map.makeLineLayer({ interactive: false, zIndex: 1 })

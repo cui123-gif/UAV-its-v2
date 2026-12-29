@@ -8,7 +8,6 @@ WORKDIR /src
 COPY frontend/package.json frontend/package-lock.json ./
 RUN npm ci
 COPY frontend/ ./
-ARG VITE_TENCENT_MAP_KEY
 RUN npm run build
 
 # ---- 阶段二：nginx 托管 + 反向代理 ----

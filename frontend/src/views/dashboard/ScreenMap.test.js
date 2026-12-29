@@ -1,6 +1,9 @@
 import { mount } from '@vue/test-utils'
 import { describe, expect, it } from 'vitest'
+import L from 'leaflet'
 import ScreenMap from './ScreenMap.vue'
+
+L.Browser.svg = true
 
 const point = { id: 21, title: '路面裂缝', lat: 25.039, lng: 102.721, level: 3 }
 
@@ -53,6 +56,26 @@ describe('只读大屏巡检空间态势', () => {
     await map.setProps({ selectedId: 21 })
     expect(map.get('button[aria-label="病害点"]').attributes('aria-pressed')).toBe('true')
     expect(map.get('button[aria-label="路面裂缝"]').attributes('aria-pressed')).toBe('true')
+    map.unmount()
+  })
+
+  it('可显示航线轨迹与回放位置，关闭轨迹图层后隐藏回放点', async () => {
+    const track = [
+      { lat: 25.039, lng: 102.721, alt_m: 40 },
+      { lat: 25.041, lng: 102.724, alt_m: 60 },
+    ]
+    const map = mount(ScreenMap, {
+      props: { track, trackPoint: { lat: 25.04, lng: 102.7225, alt_m: 50 } },
+    })
+
+    expect(map.text()).toContain('轨迹 2 航点')
+    expect(map.find('[aria-label="轨迹当前位置"]').exists()).toBe(true)
+    expect(map.get('button[aria-label="轨迹"]').attributes('aria-pressed')).toBe('true')
+
+    await map.get('button[aria-label="轨迹"]').trigger('click')
+    expect(map.get('button[aria-label="轨迹"]').attributes('aria-pressed')).toBe('false')
+    expect(map.find('[aria-label="轨迹当前位置"]').exists()).toBe(false)
+    expect(map.text()).toContain('当前图层暂无可显示数据')
     map.unmount()
   })
 })

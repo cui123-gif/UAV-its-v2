@@ -4,6 +4,7 @@ GET 对所有角色开放（只读页面需要），写操作需 base:write 权�
 航线支持地图规划的有序航点：里程、航点数与预计航时全部由航点几何派生，不接受手工伪造。
 """
 import json
+from datetime import date
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -17,7 +18,7 @@ from app.db import get_db
 from app.models import Device, FlightRoute, Road, Task
 from app.services import geo
 from app.services.audit import write_audit
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 router = APIRouter()
 
@@ -40,9 +41,15 @@ class DeviceIn(BaseModel):
     code: str
     name: str
     model: str | None = None
+    manufacturer: str | None = None
     sn: str | None = None
+    payload: str | None = None
+    firmware_version: str | None = None
+    keeper: str | None = None
     status: str = "idle"
-    max_endurance_min: int | None = None
+    max_endurance_min: int | None = Field(default=None, ge=1)
+    last_maintain_at: date | None = None
+    maintenance_cycle_days: int | None = Field(default=None, ge=1)
     remark: str | None = None
 
 
@@ -227,7 +234,7 @@ def create_device(body: DeviceIn, request: Request, db: Session = Depends(get_db
     db.add(d)
     db.commit()
     db.refresh(d)
-    write_audit(db, user, "device:create", d.code, body.model_dump(), request)
+    write_audit(db, user, "device:create", d.code, body.model_dump(mode="json"), request)
     return d.to_dict()
 
 
@@ -238,7 +245,7 @@ def update_device(pk: int, body: DeviceIn, request: Request, db: Session = Depen
     for k, v in body.model_dump().items():
         setattr(d, k, v)
     db.commit()
-    write_audit(db, user, "device:update", d.code, body.model_dump(), request)
+    write_audit(db, user, "device:update", d.code, body.model_dump(mode="json"), request)
     return d.to_dict()
 
 

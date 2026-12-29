@@ -13,7 +13,7 @@ from app.core.deps import get_current_user, require_perm
 from app.db import get_db
 from app.models import (
     Assessment, Detection, FlightRoute, Image, Road, Task, VideoInspectionJob, VideoJobFrame,
-    WorkOrder,
+    WorkOrder, ReviewSubmission,
 )
 from app.services import video_inspection, video_storage
 from app.services.audit import write_audit
@@ -23,6 +23,30 @@ from app.services.video_inspection import (
 )
 
 router = APIRouter(prefix="/video-inspections", tags=["视频巡检"])
+
+
+def _visible_jobs(db, role):
+    """Submitted or historical videos only for reviewer; confirmed evidence for decision."""
+    if role not in ("reviewer", "decision"):
+        return None
+    statuses = ("legacy", "submitted") if role == "reviewer" else ("legacy", "submitted")
+    query = db.query(VideoJobFrame.job_id).join(Detection, Detection.image_id == VideoJobFrame.image_id).filter(
+        Detection.submission_status.in_(statuses))
+    if role == "decision":
+        query = query.filter(Detection.review_status.in_(("confirmed", "modified")))
+    ids = {row[0] for row in query.distinct()}
+    if role == "reviewer":
+        import json
+        for refs, in db.query(ReviewSubmission.evidence_refs):
+            ids.update(json.loads(refs)["video_ids"])
+    return ids
+
+
+def _assert_evidence_visible(db, job_id, role):
+    visible = _visible_jobs(db, role)
+    if visible is not None and job_id not in visible:
+        raise HTTPException(404, "该视频尚未进入当前岗位的业务流程")
+
 
 
 def _detail(db: Session, job: VideoInspectionJob) -> dict:
@@ -67,10 +91,12 @@ def _detail(db: Session, job: VideoInspectionJob) -> dict:
         WorkOrder.detection_id.in_(detection_ids)).all()} if detection_ids else set()
     payload["segments"] = video_inspection.build_segments(
         job, frame_rows, detections_by_image, order_ids)
-    review_counts = Counter(d.review_status for d in detections)
+    review_counts = Counter(d.submission_status if d.submission_status in ("draft", "returned") else d.review_status for d in detections)
     payload["review_summary"] = {
         "total": len(detections),
         "pending": review_counts.get("pending", 0),
+        "draft": review_counts.get("draft", 0),
+        "returned": review_counts.get("returned", 0),
         "confirmed": review_counts.get("confirmed", 0),
         "modified": review_counts.get("modified", 0),
         "rejected": review_counts.get("rejected", 0),
@@ -129,6 +155,9 @@ def list_jobs(task_id: int | None = None, road_id: int | None = None,
               job_status: str = Query("", alias="status"), params=Depends(page_params),
               db: Session = Depends(get_db), _user=Depends(get_current_user)):
     query = db.query(VideoInspectionJob)
+    visible = _visible_jobs(db, getattr(_user, "role", None))
+    if visible is not None:
+        query = query.filter(VideoInspectionJob.id.in_(visible))
     if task_id:
         query = query.filter(VideoInspectionJob.task_id == task_id)
     if job_status:
@@ -151,6 +180,7 @@ def get_job(job_id: int, db: Session = Depends(get_db), _user=Depends(get_curren
     job = db.get(VideoInspectionJob, job_id)
     if not job:
         raise HTTPException(404, "视频巡检任务不存在")
+    _assert_evidence_visible(db, job_id, getattr(_user, "role", None))
     return _detail(db, job)
 
 
@@ -160,6 +190,7 @@ def get_annotated_video(job_id: int, db: Session = Depends(get_db),
     job = db.get(VideoInspectionJob, job_id)
     if not job:
         raise HTTPException(404, "视频巡检任务不存在")
+    _assert_evidence_visible(db, job_id, getattr(_user, "role", None))
     if job.status != "completed":
         raise HTTPException(409, "检测结果视频尚未生成")
     path = annotated_video_path(job)
@@ -183,7 +214,12 @@ def retry_job(job_id: int, request: Request, db: Session = Depends(get_db),
     db.commit()
     if claimed != 1:
         raise HTTPException(409, "该任务已被其他请求重试")
-    job = db.get(VideoInspectionJob, job_id)
+    job = db.query(VideoInspectionJob).filter(
+        VideoInspectionJob.id == job_id,
+        VideoInspectionJob.status == "retrying",
+    ).populate_existing().with_for_update().first()
+    if job is None:
+        raise HTTPException(409, "视频任务重试已中断，请刷新后重试")
     try:
         cleanup_job_results(db, job)
     except ProtectedVideoResultsError as exc:

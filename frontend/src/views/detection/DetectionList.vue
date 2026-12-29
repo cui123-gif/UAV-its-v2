@@ -10,7 +10,7 @@
       </div>
       <div>
         <span class="business-hero__eyebrow">UAV-ITS / DETECTION RESULTS</span>
-        <h1>病害检测结果</h1>
+        <h1>{{ auth.role === 'decision' ? '病害台账' : '病害检测结果' }}</h1>
         <p>汇总 AI 推理输出的病害目标，按危害等级与复核状态跟踪处置入口，标注框来自模型原始坐标。</p>
       </div>
       <div class="business-hero__count"><strong>{{ sortedRows.length }}</strong><span>检出目标</span></div>
@@ -23,9 +23,9 @@
         <small>当前筛选范围</small>
       </div>
       <div>
-        <span>待复核</span>
-        <strong>{{ stats.pending }}</strong>
-        <small>等待人工确认</small>
+        <span>{{ auth.can('review:submit') ? '待提交 / 待复核' : '待复核' }}</span>
+        <strong>{{ auth.can('review:submit') ? sortedRows.filter(canPublish).length + ' / ' + stats.pending : stats.pending }}</strong>
+        <small>检测完成后主动交接</small>
       </div>
       <div>
         <span>高风险</span>
@@ -92,6 +92,8 @@
           <el-option v-for="l in levels" :key="l.level" :label="`${l.code}级 ${l.name}`" :value="l.level" />
         </el-select>
         <el-select v-model="reviewStatus" clearable placeholder="复核状态" style="width:150px" @change="load">
+          <el-option label="待提交复核" value="draft" />
+          <el-option label="待补充巡检" value="returned" />
           <el-option label="待复核" value="pending" />
           <el-option label="已确认" value="confirmed" />
           <el-option label="已修正" value="modified" />
@@ -117,6 +119,9 @@
                            :min="0" :max="1" :step="0.01" :controls="false" @change="load" />
         </div>
         <el-button :icon="Refresh" @click="load">刷新</el-button>
+        <el-button v-if="auth.can('review:submit')" :disabled="!selected.length" :loading="publishing" type="primary" @click="publish({scope:'selected', detection_ids:selected.map(r=>r.id)})">提交选中结果</el-button>
+        <el-button v-if="auth.can('review:submit') && (activeTask !== 'all' && activeTask !== 'none' || filters.task_id)" :loading="publishing" type="primary" @click="publishTask">提交整个巡检任务</el-button>
+        <el-input v-if="auth.can('review:submit')" v-model="submissionNote" maxlength="500" placeholder="退回重提时填写补充说明" style="width:230px" />
         <el-button v-if="auth.can('detect:trigger')" type="primary" :icon="Aim"
                    @click="router.push('/images')">去触发检测</el-button>
       </div>
@@ -127,7 +132,8 @@
                 data-testid="scope-tag" @close="clearFilter(tag.key)">{{ tag.label }}</el-tag>
       </div>
 
-      <el-table :data="sortedRows" v-loading="loading" class="business-table">
+      <el-table :data="sortedRows" v-loading="loading" class="business-table" @selection-change="selected = $event">
+        <el-table-column v-if="auth.can('review:submit')" type="selection" :selectable="canPublish" width="48" />
         <el-table-column prop="id" label="ID" width="70" />
         <el-table-column label="缩略图" width="112">
           <template #default="{ row }">
@@ -166,7 +172,7 @@
         <el-table-column label="复核状态" width="110">
           <template #default="{ row }">
             <span class="review-pill" :class="`is-${row.review_status || 'pending'}`">
-              {{ reviewLabel(row.review_status) }}
+              {{ resultStatus(row) }}
             </span>
           </template>
         </el-table-column>
@@ -176,7 +182,7 @@
               <button v-if="taskIdOf(row)" type="button" class="link-btn" data-testid="source-task"
                       @click="goTask(row)">{{ row.task_code || `任务 #${taskIdOf(row)}` }}</button>
               <span v-else class="muted">任务未知</span>
-              <button v-if="videoJobIdOf(row)" type="button" class="link-btn is-video" data-testid="source-video"
+              <button v-if="videoJobIdOf(row) && auth.can('video:write')" type="button" class="link-btn is-video" data-testid="source-video"
                       @click="goVideo(row)">视频帧{{ frameLabel(row) }}</button>
               <span v-else class="source-image" data-testid="source-image">影像采集</span>
             </div>
@@ -185,10 +191,12 @@
         <el-table-column label="检测时间" width="150">
           <template #default="{ row }">{{ formatTime(row.created_at || row.image?.shoot_time) }}</template>
         </el-table-column>
-        <el-table-column label="操作" width="150" fixed="right">
+        <el-table-column label="操作" width="210" fixed="right">
           <template #default="{ row }">
             <el-button link @click="showDetail(row)">查看</el-button>
-            <el-button v-if="auth.can('assessment:write')" link type="primary" @click="onAssess(row)">生成评估</el-button>
+            <el-button v-if="auth.can('assessment:write') && ['confirmed', 'modified'].includes(row.review_status)" link type="primary" @click="onAssess(row)">生成评估</el-button>
+            <el-button v-if="auth.can('order:manage') && ['confirmed', 'modified'].includes(row.review_status)"
+                       link type="primary" @click="router.push({ path: '/orders', query: { detection: row.id } })">建单</el-button>
           </template>
         </el-table-column>
         <template #empty>
@@ -218,7 +226,8 @@
           <div><dt>病害类型</dt><dd>{{ clsName(cur.cls) }}</dd></div>
           <div><dt>危害等级</dt><dd>{{ cur.level ? `${levelCode(cur.level)}级 ${levelName(cur.level)}` : '未定级' }}</dd></div>
           <div><dt>置信度</dt><dd>{{ cur.conf != null ? (Number(cur.conf) * 100).toFixed(1) + '%' : '-' }}</dd></div>
-          <div><dt>复核状态</dt><dd>{{ reviewLabel(cur.review_status) }}</dd></div>
+          <div><dt>复核状态</dt><dd>{{ resultStatus(cur) }}</dd></div>
+          <div v-if="cur.return_reason"><dt>退回原因</dt><dd>{{ cur.return_reason }}</dd></div>
           <div><dt>检测时间</dt><dd>{{ formatTime(cur.created_at || cur.image?.shoot_time) }}</dd></div>
           <div><dt>影像文件</dt><dd>{{ cur.image?.filename || '-' }}</dd></div>
           <div>
@@ -244,19 +253,19 @@
       </div>
       <template #footer>
         <el-button @click="visible = false">关闭</el-button>
-        <el-button v-if="cur" data-testid="map-link" @click="goMap(cur)">在地图查看</el-button>
-        <el-button v-if="cur && videoJobIdOf(cur)" @click="goVideo(cur)">回到视频</el-button>
+        <el-button v-if="cur && videoJobIdOf(cur) && auth.can('video:write')" @click="goVideo(cur)">回到视频</el-button>
       </template>
     </el-dialog>
   </div>
 </template>
 
 <script setup>
+import { useWorklistRefresh } from '@/utils/useWorklistRefresh'
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { Aim, Refresh } from '@element-plus/icons-vue'
-import { assessmentsApi, detectionsApi, tasksApi } from '@/api/business'
+import { assessmentsApi, detectionsApi, tasksApi, reviewsApi } from '@/api/business'
 import { useAuthStore } from '@/stores/auth'
 import { normalizeListResponse } from '@/utils/pagination'
 
@@ -264,6 +273,26 @@ const auth = useAuthStore()
 const route = useRoute()
 const router = useRouter()
 const rows = ref([])
+const selected = ref([])
+const publishing = ref(false)
+const submissionNote = ref('')
+const canPublish = row => ['draft', 'returned'].includes(row.submission_status)
+const resultStatus = row => row.submission_status === 'draft' ? '待提交复核' : row.submission_status === 'returned' ? '待补充巡检' : reviewLabel(row.review_status)
+async function publish(payload) {
+  if (publishing.value) return
+  publishing.value = true
+  try {
+    const result = await reviewsApi.submitResults({ ...payload, note: submissionNote.value })
+    ElMessage.success(result.already_submitted ? '该范围已提交' : `已提交 ${result.submitted_count} 条检测结果`)
+    submissionNote.value = ''
+    selected.value = []
+    await load()
+  } finally { publishing.value = false }
+}
+function publishTask() {
+  const scope_id = Number(activeTask.value !== 'all' && activeTask.value !== 'none' ? activeTask.value : filters.task_id)
+  if (scope_id) return publish({scope:'task', scope_id})
+}
 const levels = ref([])
 const cats = ref([])
 const level = ref(route?.query?.level ? Number(route.query.level) : null)
@@ -314,7 +343,7 @@ const taskGroups = computed(() => {
     }
     const g = map.get(key)
     g.total += 1
-    if ((r.review_status || 'pending') === 'pending') g.pending += 1
+    if ((r.review_status || 'pending') === 'pending' && !canPublish(r)) g.pending += 1
     if (r.suspect) g.suspect += 1
     g.maxLevel = Math.max(g.maxLevel, Number(r.level) || 0)
   })
@@ -339,7 +368,7 @@ const allStats = computed(() => {
   const list = onlySuspect.value ? visibleRows.value.filter((r) => r.suspect) : visibleRows.value
   return {
     total: list.length,
-    pending: list.filter((r) => (r.review_status || 'pending') === 'pending').length,
+    pending: list.filter((r) => (r.review_status || 'pending') === 'pending' && !canPublish(r)).length,
     suspect: list.filter((r) => r.suspect).length,
   }
 })
@@ -363,7 +392,7 @@ const stats = computed(() => {
   const confs = sortedRows.value.map((r) => Number(r.conf)).filter((v) => Number.isFinite(v))
   return {
     total,
-    pending: sortedRows.value.filter((r) => (r.review_status || 'pending') === 'pending').length,
+    pending: sortedRows.value.filter((r) => (r.review_status || 'pending') === 'pending' && !canPublish(r)).length,
     highRisk: sortedRows.value.filter((r) => Number(r.level) >= 3).length,
     avgConf: confs.length ? `${((confs.reduce((a, b) => a + b, 0) / confs.length) * 100).toFixed(1)}%` : '-',
   }
@@ -525,7 +554,6 @@ function goVideo(row) {
   query.set('job_id', String(job))
   router.push(`/video-inspections?${query.toString()}`)
 }
-function goMap(row) { if (row?.id != null) router.push(`/map?detection=${row.id}`) }
 
 function showDetail(row) { cur.value = row; visible.value = true }
 
@@ -546,6 +574,7 @@ onMounted(async () => {
   }
 })
 defineExpose({ load, filters, level, reviewStatus, focusFrame, clearFilter, buildParams })
+useWorklistRefresh(load)
 </script>
 
 <style scoped>

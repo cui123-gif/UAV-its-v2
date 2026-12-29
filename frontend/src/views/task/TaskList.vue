@@ -81,6 +81,15 @@
             <span class="task-status" :class="statusMeta(row.status).cls">{{ statusMeta(row.status).label }}</span>
           </template>
         </el-table-column>
+        <el-table-column label="闭环" width="120">
+          <template #default="{ row }">
+            <span v-if="row.order_count > 0" class="task-loop" :class="row.closed_loop ? 'is-closed' : 'is-open'"
+                  :title="row.closed_loop ? '关联工单均已关闭或驳回' : `仍有 ${row.open_order_count ?? 0} 张工单未闭环`">
+              {{ row.closed_loop ? '已闭环' : `未闭环 ${row.open_order_count ?? 0}` }}
+            </span>
+            <span v-else class="task-loop is-none" title="尚未建单">无工单</span>
+          </template>
+        </el-table-column>
         <el-table-column label="进度" width="160">
           <template #default="{ row }">
             <div class="task-progress">
@@ -315,7 +324,7 @@ async function onAction(row, action) {
   }
   if (action === 'pause') {
     const { value } = await ElMessageBox.prompt('记录断点航点序号（用于断点续飞）', '暂停',
-      { inputValue: String(row.progress_percent || 0), inputPattern: /^\d+$/, inputErrorMessage: '请输入数字' }
+      { inputValue: String(row.checkpoint_waypoint ?? 0), inputPattern: /^\d+$/, inputErrorMessage: '请输入数字' }
     ).catch(() => ({ value: null }))
     if (value === null) return
     checkpoint_waypoint = Number(value)
@@ -509,6 +518,10 @@ onMounted(async () => {
 .task-status.is-aborted { color: #ff8f9f; background: rgba(255, 107, 129, .13); border-color: rgba(255, 107, 129, .36); }
 .task-status.is-cancelled { color: #8aa6b8; background: rgba(127, 157, 177, .12); border-color: rgba(127, 157, 177, .26); }
 .task-status.is-unknown { color: #9db3c2; background: rgba(157, 179, 194, .12); border-color: rgba(157, 179, 194, .24); }
+.task-loop { display: inline-flex; align-items: center; padding: 2px 10px; border: 1px solid transparent; border-radius: 10px; font-size: 11px; line-height: 18px; white-space: nowrap; }
+.task-loop.is-closed { color: #46e2a8; background: rgba(70, 226, 168, .12); border-color: rgba(70, 226, 168, .32); }
+.task-loop.is-open { color: #ffc57c; background: rgba(255, 176, 84, .12); border-color: rgba(255, 176, 84, .36); }
+.task-loop.is-none { color: #8aa6b8; background: rgba(127, 157, 177, .12); border-color: rgba(127, 157, 177, .26); }
 
 .task-progress { display: flex; align-items: center; gap: 9px; }
 .task-progress__track { flex: 1; height: 5px; border-radius: 3px; overflow: hidden; background: #123049; }

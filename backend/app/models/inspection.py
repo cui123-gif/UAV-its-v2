@@ -2,11 +2,31 @@
 import json
 from datetime import datetime
 
-from sqlalchemy import BIGINT, DECIMAL, ForeignKey, Integer, String, Text
+from sqlalchemy import BIGINT, DECIMAL, DateTime, ForeignKey, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db import Base
 from app.models.mixin import IdMixin, TimeMixin
+
+
+class ReviewSubmission(Base, IdMixin, TimeMixin):
+    __tablename__ = "review_submissions"
+    id: Mapped[int] = mapped_column(BIGINT().with_variant(Integer(), "sqlite"), primary_key=True, autoincrement=True)
+    scope: Mapped[str] = mapped_column(String(20), nullable=False)
+    scope_id: Mapped[int] = mapped_column(BIGINT, nullable=False, index=True)
+    submitted_by: Mapped[int | None] = mapped_column(BIGINT)
+    detection_ids: Mapped[str] = mapped_column(Text, nullable=False)
+    evidence_refs: Mapped[str] = mapped_column(Text, nullable=False)
+    note: Mapped[str | None] = mapped_column(String(500))
+    empty_reviewed_by: Mapped[int | None] = mapped_column(BIGINT)
+    empty_reviewed_at: Mapped[datetime | None] = mapped_column(DateTime)
+
+    def to_dict(self):
+        return {"id": self.id, "scope": self.scope, "scope_id": self.scope_id,
+                "submitted_by": self.submitted_by, "detection_ids": json.loads(self.detection_ids),
+                "note": self.note, "evidence_refs": json.loads(self.evidence_refs), "submitted_at": self.created_at.isoformat() if self.created_at else None,
+                "empty_reviewed_by": self.empty_reviewed_by,
+                "empty_reviewed_at": self.empty_reviewed_at.isoformat() if self.empty_reviewed_at else None}
 
 
 class Detection(Base, IdMixin, TimeMixin):
@@ -35,10 +55,17 @@ class Detection(Base, IdMixin, TimeMixin):
     review_status: Mapped[str] = mapped_column(
         String(20), default="pending", server_default="pending", index=True
     )
+    # Historical rows were already published to the queue before handoff existed.
+    submission_status: Mapped[str] = mapped_column(String(20), default="legacy", server_default="legacy", index=True)
+    submission_batch_id: Mapped[int | None] = mapped_column(BIGINT, index=True)
+    submitted_by: Mapped[int | None] = mapped_column(BIGINT)
+    submitted_at: Mapped[datetime | None] = mapped_column(DateTime)
+    return_reason: Mapped[str | None] = mapped_column(String(500))
     suspect: Mapped[int] = mapped_column(Integer, default=0, server_default="0")  # 低置信疑似
 
     def bbox_abs(self, width: int | None, height: int | None) -> list[int] | None:
-        if not width or not height:
+        coordinates = (self.bbox_x, self.bbox_y, self.bbox_w, self.bbox_h)
+        if not width or not height or None in coordinates:
             return None
         return [
             int(float(self.bbox_x) * width), int(float(self.bbox_y) * height),
@@ -52,6 +79,8 @@ class Detection(Base, IdMixin, TimeMixin):
             "source_model_sha256": self.source_model_sha256,
             "conf": float(self.conf) if self.conf is not None else None,
             "level": self.level, "review_status": self.review_status,
+            "submission_status": self.submission_status,
+            "area_ratio": float(self.area_ratio) if self.area_ratio is not None else None,
             "bbox": [float(value) if value is not None else None
                      for value in (self.bbox_x, self.bbox_y, self.bbox_w, self.bbox_h)],
         }
@@ -73,6 +102,12 @@ class Detection(Base, IdMixin, TimeMixin):
             "bbox_abs": self.bbox_abs(img.width, img.height) if img else None,
             "area_ratio": float(self.area_ratio) if self.area_ratio is not None else None,
             "level": self.level, "review_status": self.review_status,
+            "submission_status": self.submission_status,
+            "submission_status": self.submission_status,
+            "submission_batch_id": self.submission_batch_id,
+            "submitted_by": self.submitted_by,
+            "submitted_at": self.submitted_at.isoformat() if self.submitted_at else None,
+            "return_reason": self.return_reason,
             "suspect": bool(self.suspect),
             "image": img.to_dict() if img else None,
         }

@@ -18,9 +18,9 @@ RUN sed -i 's|security.debian.org/debian-security|mirrors.tuna.tsinghua.edu.cn/d
 COPY ai-service/requirements.txt ./requirements.txt
 RUN pip install --no-cache-dir -r requirements.txt
 
-COPY ai-service/app.py ai-service/inference.py ai-service/external_models.py ./
+COPY ai-service/app.py ai-service/inference.py ai-service/external_models.py ai-service/ensemble.py ai-service/box_vote.py ai-service/road_water.py ./
 
-ENV MODEL_PATH=/app/weights/road_damage_4cls_yolov8s_896.onnx
+ENV MODEL_PATH=/app/weights/inspection_7cls.onnx
 
 RUN mkdir -p /app/weights
 

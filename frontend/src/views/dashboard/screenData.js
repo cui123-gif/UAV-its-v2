@@ -1,6 +1,7 @@
 import {
   dashboardApi, detectionsApi, ordersApi, roadsApi, routesApi, tasksApi,
 } from '@/api/business'
+import { normalizeWorkloadRows } from '@/utils/workload'
 
 const PAGE = { page: 1, page_size: 100 }
 const TASK_STATUS = {
@@ -29,7 +30,7 @@ export function emptyScreenData() {
     totals: { roads: null, routes: null, tasks: null, detections: null, orders: null },
     sampled: { roads: 0, routes: 0, tasks: 0, detections: 0, orders: 0 },
     trend: [], categories: [], statuses: [], risks: [], roadRanking: [],
-    activity: [], points: [], roads: [], routes: [],
+    activity: [], points: [], roads: [], routes: [], workload: [],
   }
 }
 
@@ -203,6 +204,7 @@ export async function loadScreenData() {
   data.risks = riskData(stats)
   if (data.risks.length) data.metrics.highRisk = data.risks.slice(2).reduce((sum, row) => sum + row.count, 0)
   data.trend = trendData(stats, detections, Boolean(payloads.detections))
+  data.workload = normalizeWorkloadRows(stats?.daily_workload)
   data.categories = categoryCounts(detections)
   data.roadRanking = roadCounts(detections)
   data.statuses = payloads.tasks ? statusCounts(lists.tasks.items) : []

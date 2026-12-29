@@ -301,3 +301,25 @@ def test_device_delete_guard_and_task_reference_count():
 
     assert listed[0]["task_count"] == 1
     assert blocked.status_code == 409
+
+
+def test_device_fleet_details_round_trip():
+    client, _db = build_client()
+    payload = {
+        "code": "UAV-NEW", "name": "巡检机", "manufacturer": "测试厂家", "model": "X1",
+        "sn": "SN-001", "payload": "可见光/热成像", "firmware_version": "1.2.3",
+        "keeper": "张巡检", "status": "idle", "max_endurance_min": 42,
+        "last_maintain_at": "2026-12-01", "maintenance_cycle_days": 60,
+    }
+    created = client.post("/api/devices", json=payload)
+    assert created.status_code == 200
+    device_id = created.json()["id"]
+    listed = next(item for item in client.get("/api/devices").json() if item["id"] == device_id)
+    assert all(listed[key] == value for key, value in payload.items())
+
+    payload["last_maintain_at"] = "2026-12-20"
+    updated = client.put(f"/api/devices/{device_id}", json=payload)
+    assert updated.status_code == 200
+    assert updated.json()["last_maintain_at"] == "2026-12-20"
+    payload["maintenance_cycle_days"] = 0
+    assert client.put(f"/api/devices/{device_id}", json=payload).status_code == 422

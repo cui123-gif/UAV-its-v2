@@ -1,4 +1,6 @@
 <template>
+  <main class="system-page">
+    <SystemPageHeader index="03" title="运行参数" description="查看参数的实际生效值和来源，按允许范围调整阈值。保存后新的请求立即读取更新值。" :badge="`运行参数 ${rows.length} 项`" />
   <div class="page-card">
     <el-alert type="info" :closable="false" show-icon style="margin-bottom:14px"
               title="参数按请求实时读取，保存后无需重启服务"
@@ -56,6 +58,7 @@
       <template #empty><div class="muted" style="padding:16px 0">尚未初始化系统参数</div></template>
     </el-table>
   </div>
+  </main>
 </template>
 
 <script setup>
@@ -63,6 +66,7 @@ import { onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Delete, Refresh } from '@element-plus/icons-vue'
 import { systemApi } from '@/api/business'
+import SystemPageHeader from '@/components/system/SystemPageHeader.vue'
 
 const rows = ref([])
 const drafts = reactive({})

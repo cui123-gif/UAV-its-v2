@@ -1,4 +1,8 @@
 <template>
+  <main class="system-page">
+    <SystemPageHeader index="02" title="模型版本" description="核对运行中模型与登记指纹，只能确认发布与实际加载权重一致的版本。" :badge="health ? (health.model_loaded ? '推理模型已加载' : '推理模型未加载') : '正在检查模型'">
+      <template #actions><el-button type="primary" :icon="Plus" @click="visible = true">登记模型版本</el-button></template>
+    </SystemPageHeader>
   <div class="page-card">
     <el-alert :type="health?.model_loaded && health?.model_status !== 'degraded' ? 'success' : 'warning'" :closable="false" show-icon
               style="margin-bottom:14px"
@@ -26,7 +30,6 @@
     </div>
 
     <div class="toolbar">
-      <el-button type="primary" :icon="Plus" @click="visible = true">登记模型版本</el-button>
       <el-button :icon="Refresh" @click="load">刷新</el-button>
       <span class="muted">部署主模型并重启 AI 服务后，确认指纹匹配的发布记录</span>
     </div>
@@ -74,6 +77,7 @@
       </template>
     </el-dialog>
   </div>
+  </main>
 </template>
 
 <script setup>
@@ -82,6 +86,7 @@ import { ElMessage } from 'element-plus'
 import { Plus, Refresh } from '@element-plus/icons-vue'
 import { systemApi } from '@/api/business'
 import { metaApi } from '@/api'
+import SystemPageHeader from '@/components/system/SystemPageHeader.vue'
 
 const rows = ref([])
 const health = ref(null)
@@ -130,7 +135,9 @@ onMounted(load)
 
 <style scoped>
 .model-coverage { margin-bottom: 14px; font-size: 13px; }
-.model-coverage p { margin: 6px 0; }
+.model-coverage { display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px; }
+.model-coverage p { min-width:0;margin:0;padding:12px 14px;border:1px solid #2b556d;border-radius:8px;background:#102d43;line-height:1.6;overflow-wrap:anywhere; }
 .model-coverage strong { margin-right: 8px; }
 .model-error { color: var(--el-color-danger); }
+@media(max-width:760px){.model-coverage{grid-template-columns:1fr}}
 </style>

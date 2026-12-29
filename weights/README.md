@@ -1,10 +1,14 @@
 # 模型权重目录
 
-## 当前权重（已入库）
+## 默认七类模型
+
+默认按 `inspection_7cls.enhanced.json` 加载七类主模型 `inspection_7cls.onnx`（512）和同源微调的 `inspection_specialist.onnx`（448），另加载 `ice26.onnx` 和 `flood_dino.onnx`。可通过 `DETECTION_PROFILE=ensemble` 切回上一版。请保留主模型元数据，按配置验证 SHA-256。设置 `DETECTION_PROFILE=precision` 或 `balanced` 可切回旧单模型配置。详见 [视觉增强实测](../docs/视觉增强实测.md)。
+
+## 可选四类航拍模型
 
 `road_damage_4cls_yolov8s_896.onnx` —— 本地训练的 YOLOv8s + P2 小目标检测头，896 输入，4 类（纵向裂缝/横向裂缝/网裂/坑槽），42 MB。
 
-它已提交到本仓库，clone 后无需任何下载即可推理；`ai-service/app.py` 的默认 `MODEL_PATH` 就是它。要换成别的权重时用环境变量覆盖：
+可通过环境变量 MODEL_PATH 切换到四类权重，自动启用切片、植被过滤和裂缝后处理。
 
 ```bat
 set MODEL_PATH=E:\your\model.onnx

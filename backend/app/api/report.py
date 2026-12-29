@@ -20,10 +20,11 @@ def _query(db, task_id, start, end):
     q = db.query(Task)
     if task_id:
         q = q.filter(Task.id == task_id)
+    day = func.coalesce(Task.planned_date, func.date(Task.started_at), func.date(Task.created_at))
     if start:
-        q = q.filter(Task.planned_date >= start)
+        q = q.filter(day >= start)
     if end:
-        q = q.filter(Task.planned_date <= end)
+        q = q.filter(day <= end)
     return q.order_by(Task.id.desc()).limit(200)
 
 
@@ -33,7 +34,10 @@ def summary(task_id: int | None = None, start: str | None = None, end: str | Non
     tasks = _query(db, task_id, start, end).all()
     rows = []
     for t in tasks:
-        dets = db.query(Detection).filter(Detection.task_id == t.id).all()
+        dets = db.query(Detection).filter(Detection.task_id == t.id,
+            (Detection.submission_status == "legacy") |
+            ((Detection.submission_status == "submitted") & Detection.review_status.in_(("confirmed", "modified")))
+        ).all()
         levels = {1: 0, 2: 0, 3: 0, 4: 0}
         for d in dets:
             if d.level:

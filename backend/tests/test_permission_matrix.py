@@ -16,7 +16,7 @@ def _dependency_names(dependant):
 
 
 def test_five_role_thirteen_permission_matrix_enforces_every_pair():
-    assert len(ROLES) == 5 and len(PERMS) == 13
+    assert len(ROLES) == 5 and len(PERMS) == 15
     for permission, allowed_roles in PERMS.items():
         checker = require_perm(permission)
         for role in ROLES:
@@ -33,11 +33,12 @@ def test_five_role_thirteen_permission_matrix_enforces_every_pair():
 def test_every_business_api_route_has_authentication_dependency():
     checked = 0
     public = {"login", "demo_login", "refresh", "logout"}
+    public_probes = {"/api/health/live", "/api/health/ready"}
     for outer in app.routes:
         if not hasattr(outer, "effective_route_contexts"):
             continue
         for route in outer.effective_route_contexts():
-            if not route.path.startswith("/api/") or route.name in public:
+            if not route.path.startswith("/api/") or route.name in public or route.path in public_probes:
                 continue
             checked += 1
             assert {"checker", "get_current_user"} & set(_dependency_names(route.dependant)), (

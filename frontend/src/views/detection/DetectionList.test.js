@@ -161,7 +161,7 @@ describe('DetectionList cross-source linkage', () => {
     wrapper.unmount()
   })
 
-  it('reveals gps, task, route and the map hand-off in the detail dialog', async () => {
+  it('reveals gps, task and route in the detail dialog', async () => {
     const wrapper = await mountList()
     await wrapper.findAll('button').filter((b) => b.text() === '查看')[0].trigger('click')
     const dialog = wrapper.get('.stub-dialog')
@@ -169,8 +169,7 @@ describe('DetectionList cross-source linkage', () => {
     expect(dialog.text()).toContain('TASK-001')
     expect(dialog.text()).toContain('航线 #7')
     expect(dialog.text()).toContain('来自视频检测任务 #9 · 帧 #20 · 00:02')
-    await wrapper.get('[data-testid="map-link"]').trigger('click')
-    expect(push).toHaveBeenCalledWith('/map?detection=4')
+    expect(wrapper.find('[data-testid="map-link"]').exists()).toBe(false)
     wrapper.unmount()
   })
 
@@ -180,14 +179,14 @@ describe('DetectionList cross-source linkage', () => {
     const dialog = wrapper.get('.stub-dialog')
     expect(dialog.text()).toContain('接口未返回坐标')
     expect(dialog.text()).toContain('来自影像批量检测')
-    expect(wrapper.find('[data-testid="map-link"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="map-link"]').exists()).toBe(false)
     wrapper.unmount()
   })
 
-  it('still triggers an assessment from the row action', async () => {
+  it('only triggers an assessment from a confirmed row', async () => {
     const wrapper = await mountList()
     await wrapper.findAll('button').filter((b) => b.text() === '生成评估')[0].trigger('click')
-    expect(generate).toHaveBeenCalledWith(4)
+    expect(generate).toHaveBeenCalledWith(5)
     wrapper.unmount()
   })
 })

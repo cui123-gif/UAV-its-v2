@@ -2,10 +2,11 @@
   <div>
     <el-alert type="warning" :closable="false" show-icon style="margin-bottom:14px"
               title="复核人员 · 结果复核视角"
-              description="负责复核 AI 检测结果与危害等级：确认、修正或驳回，所有修改留痕可追溯。" />
+              description="接收操作员提交的检测结果，核定或修正病害与等级，再编制并递交最终养护处置清单。" />
     <div class="toolbar">
       <el-button type="primary" :icon="Edit" @click="$router.push('/review')">进入复核工作台</el-button>
-      <el-button :icon="Aim" @click="$router.push('/detections')">查看全部检测结果</el-button>
+      <el-button :icon="Aim" @click="$router.push('/review-submissions')">查看复核记录</el-button>
+      <el-button @click="$router.push('/maintenance-manuals')">编制养护清单</el-button>
     </div>
     <HomeBoard :data="data" />
   </div>

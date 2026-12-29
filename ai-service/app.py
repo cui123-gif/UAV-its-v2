@@ -4,18 +4,20 @@
 # - 启动：uvicorn app:app --host 0.0.0.0 --port 8000
 # - 权重：把训练导出的 ONNX 放到 ../weights/ 下，或用 MODEL_PATH 指定绝对路径
 # - 类别：优先读取 ONNX 内的训练索引，兼容外部类别配置（CLASSES_JSON）
-# - 切片：4 类模型默认（纵向裂缝/横向裂缝/网裂/坑槽），大图自动切块放大并跨块 NMS
+# - 切片：四类模型启用（纵向裂缝/横向裂缝/网裂/坑槽），大图自动切块放大并跨块 NMS
 # - 后处理：植被过滤、裂缝走向纠偏与共线合并；可选外部模型清单补充推理
 # - 无权重：/health 返回 model_loaded=false；/detect 返回 503，绝不伪造检测结果
 # ============================================================
 import hashlib
 import json
 import os
+import re
 import time
 from pathlib import Path
+from uuid import uuid4
 
 import numpy as np
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, Request, Response, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from inference import (
     CLASS_CATEGORIES,
@@ -35,26 +37,30 @@ from inference import (
     plan_tiles,
     probe_model,
 )
+from ensemble import Ensemble
 from external_models import load_optional_models, merge_detections
 
 MODEL_PATH = os.environ.get(
     "MODEL_PATH",
-    os.path.join(os.path.dirname(__file__), "..", "weights", "road_damage_4cls_yolov8s_896.onnx"),
+    os.path.join(os.path.dirname(__file__), "..", "weights", "inspection_7cls.onnx"),
 )
-INPUT_SIZE = int(os.environ.get("INPUT_SIZE", "896"))
+# The four-class high-altitude model alone was tuned with aggressive tiling
+# and orientation heuristics. Preserve full-frame context for water and ice.
+ROAD_DEFAULT = "1" if Path(MODEL_PATH).name == "road_damage_4cls_yolov8s_896.onnx" else "0"
+INPUT_SIZE = int(os.environ.get("INPUT_SIZE", "512"))
 CONF_THRESHOLD = float(os.environ.get("CONF_THRESHOLD", "0.30"))
 IOU_THRESHOLD = float(os.environ.get("IOU_THRESHOLD", "0.45"))
 # 切片推理：TILE_SCALE<1 时裁得比输入更小，等于把画面放大，利于高空小目标
-TILE_ENABLED = os.environ.get("TILE_ENABLED", "1") not in ("0", "false", "False")
+TILE_ENABLED = os.environ.get("TILE_ENABLED", ROAD_DEFAULT) not in ("0", "false", "False")
 TILE_SCALE = float(os.environ.get("TILE_SCALE", "0.75"))
 TILE_OVERLAP = float(os.environ.get("TILE_OVERLAP", "0.2"))
 # 植被过滤：俯拍画面里草地/树木容易被误判为病害，按框内绿色占比与饱和度剔除
-VEG_FILTER_ENABLED = os.environ.get("VEG_FILTER", "1") not in ("0", "false", "False")
+VEG_FILTER_ENABLED = os.environ.get("VEG_FILTER", ROAD_DEFAULT) not in ("0", "false", "False")
 VEG_MAX_GREEN = float(os.environ.get("VEG_MAX_GREEN", "0.30"))
 VEG_MAX_SATURATION = float(os.environ.get("VEG_MAX_SATURATION", "0.30"))
 # 裂缝后处理：HighRPD 不区分纵横，用框内纹路方向纠偏；长裂缝跨块断裂时按共线合并
-CRACK_ORIENT_ENABLED = os.environ.get("CRACK_ORIENT", "1") not in ("0", "false", "False")
-CRACK_MERGE_ENABLED = os.environ.get("CRACK_MERGE", "1") not in ("0", "false", "False")
+CRACK_ORIENT_ENABLED = os.environ.get("CRACK_ORIENT", ROAD_DEFAULT) not in ("0", "false", "False")
+CRACK_MERGE_ENABLED = os.environ.get("CRACK_MERGE", ROAD_DEFAULT) not in ("0", "false", "False")
 CRACK_MERGE_GAP = float(os.environ.get("CRACK_MERGE_GAP", "12"))
 
 # 与后端 app/core/constants.py 的 CATEGORIES 保持一致
@@ -74,6 +80,7 @@ app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"],
                    allow_headers=["*"])
 
 _session = None
+_ensemble = None
 _model_info: dict | None = None
 _load_error: str | None = None
 
@@ -81,7 +88,10 @@ _load_error: str | None = None
 def _inference_session(ort, model_bytes: bytes, metadata):
     """Use CUDA when available, with bounded cuDNN workspace on 4 GB cards."""
     def open_session(providers):
-        session = ort.InferenceSession(model_bytes, providers=providers)
+        options = ort.SessionOptions()
+        options.add_session_config_entry("session.intra_op.allow_spinning", "0")
+        options.intra_op_num_threads = int(os.environ.get("ORT_THREADS", "4"))
+        session = ort.InferenceSession(model_bytes, sess_options=options, providers=providers)
         embedded = session.get_modelmeta().custom_metadata_map
         declared = json.loads(os.environ["CLASSES_JSON"]) if "CLASSES_JSON" in os.environ else metadata.get("classes")
         names = model_classes(embedded, declared)
@@ -117,8 +127,8 @@ def _inference_session(ort, model_bytes: bytes, metadata):
 
 def load_model() -> None:
     """启动时预加载模型；失败只记录原因，服务照常启动，/detect 返回 503。"""
-    global _session, _model_info, _load_error, INPUT_SIZE, CONF_THRESHOLD, CLASSES, CLASS_THRESHOLDS
-    _session, _model_info = None, None
+    global _session, _ensemble, _model_info, _load_error, INPUT_SIZE, CONF_THRESHOLD, CLASSES, CLASS_THRESHOLDS
+    _session, _model_info, _ensemble = None, None, None
     path = os.path.abspath(MODEL_PATH)
     if not os.path.exists(path):
         _load_error = f"未找到权重文件：{path}"
@@ -126,6 +136,8 @@ def load_model() -> None:
     try:
         metadata_path = os.path.splitext(path)[0] + ".metadata.json"
         metadata = json.loads(Path(metadata_path).read_text(encoding="utf-8")) if os.path.isfile(metadata_path) else {}
+        if Path(path).name == "inspection_7cls.onnx" and not metadata.get("sha256"):
+            raise ValueError("缺少七类模型校验信息")
         model_bytes = Path(path).read_bytes()
         sha256 = hashlib.sha256(model_bytes).hexdigest()
         if metadata.get("sha256") and metadata["sha256"] != sha256:
@@ -135,11 +147,20 @@ def load_model() -> None:
             raise ValueError("模型置信度阈值必须位于 0 到 1")
         import onnxruntime as ort
         sess, names, size, output_shape = _inference_session(ort, model_bytes, metadata)
+        profile = os.getenv("DETECTION_PROFILE", "enhanced")
+        use_ensemble = (profile in ("ensemble", "enhanced") and Path(path).name == "inspection_7cls.onnx"
+                        and "INPUT_SIZE" not in os.environ and "CLASSES_JSON" not in os.environ)
+        if use_ensemble:
+            _ensemble = Ensemble(Path(path).with_suffix(f".{profile}.json"), sess, sha256, names,
+                                 lambda data, spec: _inference_session(ort, data, spec))
         thresholds: dict[str, float] = {}
         if "CONF_THRESHOLD" not in os.environ:
             thresholds = {name: value for name, value in CLASS_CONF.items() if name in names}
             thresholds.update(class_confidence_thresholds(
-                metadata.get("class_conf_thresholds", {}), names))
+                metadata.get("balanced_thresholds" if os.getenv("DETECTION_PROFILE") == "balanced"
+                             and "balanced_thresholds" in metadata else "class_conf_thresholds", {}), names))
+            if _ensemble:
+                thresholds.update(_ensemble.thresholds)
             if os.environ.get("CLASS_CONF_JSON"):
                 thresholds.update(class_confidence_thresholds(
                     json.loads(os.environ["CLASS_CONF_JSON"]), names))
@@ -153,6 +174,8 @@ def load_model() -> None:
             "source": metadata.get("source", MODEL_SOURCE),
             "license": metadata.get("license", "本地训练权重"),
             "provider": sess.get_providers()[0],
+            "ensemble": ({"sha256": _ensemble.sha256, "sources": _ensemble.sources,
+                          "sizes": _ensemble.views} if _ensemble else None),
         }
         CLASSES, INPUT_SIZE, CONF_THRESHOLD = names, size, confidence
         CLASS_THRESHOLDS = thresholds
@@ -200,6 +223,39 @@ def health():
                        "merge_gap": CRACK_MERGE_GAP},
         "time": time.strftime("%Y-%m-%d %H:%M:%S"),
     }
+
+
+@app.get("/health/live")
+def live():
+    return {"ok": True}
+
+
+@app.get("/health/ready")
+def ready(response: Response):
+    loaded = _session is not None
+    if not loaded:
+        response.status_code = 503
+    return {"ok": loaded, "model_loaded": loaded}
+
+
+@app.middleware("http")
+async def log_inference_request(request: Request, call_next):
+    if request.url.path not in {"/detect", "/detect-batch"}:
+        return await call_next(request)
+    request_id = request.headers.get("X-Request-ID", "")
+    if not re.fullmatch(r"[a-f0-9]{32}", request_id):
+        request_id = uuid4().hex
+    started = time.perf_counter()
+    status = 500
+    try:
+        response = await call_next(request)
+        status = response.status_code
+        response.headers["X-Request-ID"] = request_id
+        return response
+    finally:
+        print(json.dumps({"event": "inference_request", "request_id": request_id,
+                          "route": request.url.path, "status": status,
+                          "duration_seconds": time.perf_counter() - started}), flush=True)
 
 
 def _require_model():
@@ -256,6 +312,25 @@ def _run_model(tensors: list[np.ndarray], dynamic: bool) -> list[np.ndarray]:
     return [_session.run(None, {_model_info["input"]: tensor})[0] for tensor in tensors]  # type: ignore[index]
 
 
+def _infer_tiles(frames, offset, iou, conf, suspect=False):
+    if _ensemble and _model_info.get("ensemble"):
+        predictions = _ensemble.predict(frames, iou, offset, conf)
+        factor = SUSPECT_RATIO if suspect else 1.0
+        def threshold(row):
+            main = _main_threshold(row["cls"], conf)
+            # Mean foreground probability differs from YOLO confidence. Avoid passing
+            # every connected component to reviewers when using the default mask cut.
+            if suspect and conf is None and row.get("model_id") in _ensemble.segmenters:
+                return min(main, max(factor * main, .65))
+            return factor * main
+        return [[row for row in rows if row["conf"] >= threshold(row)]
+                for rows in predictions]
+    prepared = [letterbox(frame, INPUT_SIZE) for frame in frames]
+    outputs = _run_model([item[0] for item in prepared], _model_info["input_shape"][0] != 1)
+    return [_decode(output, meta, conf, iou, offset=offset, suspect=suspect)
+            for output, (_, meta) in zip(outputs, prepared)]
+
+
 def _postprocess(frame, raw: list[dict], iou: float, conf: float | None = None,
                  include_suspect: bool = True) -> list[dict]:
     """跨块 NMS、植被过滤、裂缝纠偏/合并，输出规范化检测字典。"""
@@ -284,6 +359,8 @@ def _postprocess(frame, raw: list[dict], iou: float, conf: float | None = None,
             "height_px": round(bh, 1),
             "area_ratio": round(bw * bh / total_area, 4),
         }
+        if d.get("model_id"):
+            row["model_id"] = d["model_id"]
         if d.get("model_sha256"):
             row["model_sha256"] = d["model_sha256"]
         if suspect:
@@ -317,7 +394,7 @@ async def detect(file: UploadFile = File(...), conf: float | None = Form(None, g
 
     大图会按 TILE_SCALE 切块放大推理，跨块结果按类别做 NMS 合并。
     conf 显式传入时对所有类别生效；未传时使用分类别阈值（模型元数据 / CLASS_CONF）。
-    低于主阈值的候选不丢弃，按「主阈值 × SUSPECT_RATIO」回收并标记 suspect，供人工复核。
+    低于主阈值的候选按疑似阈值回收。默认分割模型使用 0.65 下限，其他候选使用主阈值的 SUSPECT_RATIO 倍。
     """
     _require_model()
     import cv2
@@ -333,10 +410,7 @@ async def detect(file: UploadFile = File(...), conf: float | None = Form(None, g
     raw: list[dict] = []
     try:
         for x0, y0, x1, y1 in tiles:
-            inp, meta = letterbox(frame[y0:y1, x0:x1], INPUT_SIZE)
-            outputs = _session.run(None, {_model_info["input"]: inp})  # type: ignore[index]
-            raw.extend(_decode(outputs[0], meta, conf, iou, offset=(x0, y0),
-                               suspect=include_suspect))
+            raw.extend(_infer_tiles([frame[y0:y1, x0:x1]], (x0, y0), iou, conf, include_suspect)[0])
         detections = _postprocess(frame, raw, iou, conf, include_suspect)
         for model in _extra_models:
             detections.extend(model.detect_frames([frame], conf, iou)[0])
@@ -369,24 +443,19 @@ async def detect_batch(files: list[UploadFile] = File(...),
             raise HTTPException(400, "视频帧解码失败")
         frames.append(frame)
     t0 = time.time()
-    dynamic = _model_info["input_shape"][0] != 1
     layouts = [_tiles_for(frame) for frame in frames]
     raw_per_frame: list[list[dict]] = [[] for _ in frames]
     try:
         if all(layout == layouts[0] for layout in layouts):
             for x0, y0, x1, y1 in layouts[0]:
-                prepared = [letterbox(frame[y0:y1, x0:x1], INPUT_SIZE) for frame in frames]
-                predictions = _run_model([item[0] for item in prepared], dynamic)
-                for index, (prediction, (_, meta)) in enumerate(zip(predictions, prepared)):
-                    raw_per_frame[index].extend(
-                        _decode(prediction, meta, conf, iou, offset=(x0, y0)))
+                crops = [frame[y0:y1, x0:x1] for frame in frames]
+                for dest, rows in zip(raw_per_frame, _infer_tiles(crops, (x0, y0), iou, conf)):
+                    dest.extend(rows)
         else:
             for index, frame in enumerate(frames):
                 for x0, y0, x1, y1 in layouts[index]:
-                    inp, meta = letterbox(frame[y0:y1, x0:x1], INPUT_SIZE)
-                    prediction = _run_model([inp], dynamic)[0]
                     raw_per_frame[index].extend(
-                        _decode(prediction, meta, conf, iou, offset=(x0, y0)))
+                        _infer_tiles([frame[y0:y1, x0:x1]], (x0, y0), iou, conf)[0])
         results = [_postprocess(frame, raw, iou) for frame, raw in zip(frames, raw_per_frame)]
         for model in _extra_models:
             additions = model.detect_frames(frames, conf, iou)

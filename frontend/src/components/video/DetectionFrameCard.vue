@@ -15,7 +15,7 @@
         <span class="fl-name">{{ nameOf(item) }}</span>
         <span class="fl-conf">{{ item.conf == null ? '置信度未知' : `${Math.round(item.conf * 100)}%` }}</span>
         <span class="fl-level" :style="{ color: levelColor(item.level) }">{{ levelText(item.level) }}</span>
-        <span class="fl-review" :class="`rs-${item.review_status || 'unknown'}`">{{ reviewText(item.review_status) }}</span>
+        <span class="fl-review" :class="`rs-${item.review_status || 'unknown'}`">{{ reviewText(['draft', 'returned'].includes(item.submission_status) ? item.submission_status : item.review_status) }}</span>
         <button v-if="canAssess" type="button" data-testid="frame-assess" @click.stop="$emit('assess', item)">生成评估</button>
         <button v-if="canOrder" type="button" data-testid="frame-order" @click.stop="$emit('create-order', item)">创建工单</button>
       </li>
@@ -39,7 +39,7 @@ const router = useRouter()
 
 const LEVEL_COLOR = { 1: '#409eff', 2: '#e6a23c', 3: '#ff7a45', 4: '#f56c6c' }
 const LEVEL_LABEL = { 1: 'Ⅰ级', 2: 'Ⅱ级', 3: 'Ⅲ级', 4: 'Ⅳ级' }
-const REVIEW_LABEL = {
+const REVIEW_LABEL = { draft: '待提交复核', returned: '待补充巡检',
   pending: '待复核', confirmed: '已确认', modified: '已修正',
   rejected: '已驳回', false_positive: '误报',
 }

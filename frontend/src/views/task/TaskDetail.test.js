@@ -62,7 +62,7 @@ const fullTask = {
     { id: 9, filename: 'flight-01.mp4', status: 'completed', progress_percent: 100, sampled_frames: 60, positive_frames: 4, detection_count: 7, has_annotated_video: true, created_at: '2026-03-02 10:00:00' },
     { id: 10, filename: 'flight-02.mp4', status: 'processing', progress_percent: 30, sampled_frames: 12, positive_frames: 1, detection_count: 2, has_annotated_video: false, created_at: '2026-03-02 11:00:00' },
   ],
-  stats: { image_count: 20, detection_count: 9, pending_review: 3, confirmed: 6, assessment_count: 4, order_count: 2, open_order_count: 1, level_counts: { 1: 1, 2: 2, 3: 4, 4: 2 } },
+  stats: { image_count: 20, detection_count: 9, pending_review: 3, confirmed: 6, assessment_count: 4, order_count: 2, open_order_count: 1, cycle_status: 'repair', closed_loop: false, level_counts: { 1: 1, 2: 2, 3: 4, 4: 2 } },
   images: [{ filename: 'a.jpg', format: 'jpg', size_bytes: 2048, shoot_time: '2026-03-02 09:00:00', detect_status: 'done' }],
 }
 
@@ -90,10 +90,11 @@ describe('TaskDetail linkage hub', () => {
     expect(wrapper.get('[data-testid="road-card"]').text()).toContain('起点桩号K0+000')
     expect(wrapper.get('[data-testid="task-stats"]').text())
       .toBe('影像 20检测目标 9待复核 3已确认 6评估 4工单 2未闭环工单 1等级分布 Ⅰ级 1Ⅱ级 2Ⅲ级 4Ⅳ级 2')
+    expect(wrapper.get('[data-testid="task-loop"]').text()).toBe('修复未闭环')
     expect(wrapper.text()).toContain('机库A-御4T')
     expect(wrapper.text()).toContain('张工')
     await wrapper.get('[data-testid="map-route"]').trigger('click')
-    expect(push).toHaveBeenCalledWith('/map?route=7')
+    expect(push).toHaveBeenCalledWith('/routes?selected=7')
     await wrapper.get('[data-testid="edit-route"]').trigger('click')
     expect(push).toHaveBeenCalledWith('/routes')
     wrapper.unmount()

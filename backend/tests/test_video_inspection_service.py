@@ -1,14 +1,17 @@
 import json
+from datetime import timedelta
 from pathlib import Path
 from types import SimpleNamespace
 
 import cv2
 import numpy as np
 import pytest
-from sqlalchemy import create_engine, event
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine, event, func
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
+from app import main
 from app.db import Base
 from app.models import Detection, Image, Review, Task, VideoInspectionJob, VideoJobFrame
 from app.services import storage, video_inspection
@@ -346,6 +349,55 @@ def test_completed_job_cannot_be_processed_twice(tmp_path, monkeypatch):
         assert db.query(Image).count() == 1
         assert db.query(Detection).count() == 1
         assert db.query(VideoJobFrame).count() == 1
+
+
+def test_expired_worker_cannot_publish_its_late_inference_result(tmp_path, monkeypatch):
+    private, _public = configure(monkeypatch, tmp_path)
+    Session = make_session()
+    job_id = seed_job(Session, private)
+
+    def delayed_detector(_path, **_kwargs):
+        with Session() as db:
+            # A current attempt must survive the recovery sweep.
+            assert video_inspection.expire_stalled_video_jobs(db, 300) == 0
+            job = db.get(VideoInspectionJob, job_id)
+            job.updated_at = db.query(func.now()).scalar() - timedelta(minutes=6)
+            db.commit()
+            assert video_inspection.expire_stalled_video_jobs(db, 300) == 1
+        return raw_detection()
+
+    video_inspection.process_video_job(job_id, session_factory=Session, detector=delayed_detector)
+
+    with Session() as db:
+        job = db.get(VideoInspectionJob, job_id)
+        assert job.status == "failed"
+        assert db.query(VideoJobFrame).count() == 0
+        assert not video_inspection.annotated_video_path(job).exists()
+        assert list(private.glob("*.partial.mp4")) == []
+
+
+def test_api_restart_leaves_external_worker_attempt_active(tmp_path, monkeypatch):
+    private, _public = configure(monkeypatch, tmp_path)
+    Session = make_session()
+    job_id = seed_job(Session, private)
+    monkeypatch.setattr(main, "SessionLocal", Session)
+    monkeypatch.setattr(main, "settings", SimpleNamespace(app_env="prod", video_worker_external=True))
+    monkeypatch.setattr(main, "seed", lambda db: None)
+    monkeypatch.setattr(main, "purge_expired", lambda db: None)
+
+    def detector(_path, **_kwargs):
+        with TestClient(main.app) as client:
+            assert client.get("/api/health/live").status_code == 200
+        with Session() as db:
+            assert db.get(VideoInspectionJob, job_id).status == "processing"
+        return raw_detection()
+
+    video_inspection.process_video_job(job_id, session_factory=Session, detector=detector)
+
+    with Session() as db:
+        job = db.get(VideoInspectionJob, job_id)
+        assert job.status == "completed"
+        assert video_inspection.annotated_video_path(job).is_file()
 
 
 def test_recovery_resubmits_queued_jobs_and_fails_interrupted_jobs(tmp_path, monkeypatch):

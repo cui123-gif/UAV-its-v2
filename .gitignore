@@ -12,8 +12,14 @@ private_uploads/
 weights/*.onnx
 weights/*.pt
 weights/*.metadata.json
-# 仅白名单放行 4 类自训练模型，其余权重不入库
+# 仅白名单放行部署所用的四类和七类模型，其余权重不入库
 !weights/road_damage_4cls_yolov8s_896.onnx
+!weights/inspection_7cls.onnx
+!weights/inspection_specialist.onnx
+!weights/inspection_7cls.enhanced.json
+!weights/ice26.onnx
+!weights/flood_dino.onnx
+!weights/inspection_7cls.metadata.json
 node_modules/
 dist/
 .vite/

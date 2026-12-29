@@ -20,7 +20,7 @@
       <div>
         <span class="business-hero__eyebrow">UAV-ITS / REPORT CENTER</span>
         <h1>巡检报告中心</h1>
-        <p>按时间范围聚合任务、影像与病害数据，输出可导出的巡检报告。</p>
+        <p>按计划日期统计，未排期的任务按启动日期或创建日期计入。</p>
       </div>
       <div class="business-hero__count"><strong>{{ summary?.rows?.length || 0 }}</strong><span>统计任务</span></div>
     </header>
@@ -103,20 +103,22 @@ async function load() {
   }
 }
 
+function localDay(date) {
+  return [date.getFullYear(), date.getMonth() + 1, date.getDate()]
+    .map(n => String(n).padStart(2, '0')).join('-')
+}
+
 function setQuickRange(type) {
   const now = new Date()
-  const end = now.toISOString().slice(0, 10)
-  let start
+  const start = new Date(now)
   if (type === 'week') {
-    const d = new Date(now)
-    d.setDate(d.getDate() - d.getDay() + 1)
-    start = d.toISOString().slice(0, 10)
+    start.setDate(now.getDate() - (now.getDay() + 6) % 7)
   } else if (type === 'month') {
-    start = new Date(now.getFullYear(), now.getMonth(), 1).toISOString().slice(0, 10)
+    start.setDate(1)
   } else {
-    start = new Date(now.getFullYear(), Math.floor(now.getMonth() / 3) * 3, 1).toISOString().slice(0, 10)
+    start.setMonth(Math.floor(now.getMonth() / 3) * 3, 1)
   }
-  range.value = [start, end]
+  range.value = [localDay(start), localDay(now)]
   load()
 }
 
@@ -129,7 +131,7 @@ async function onExport() {
     const url = URL.createObjectURL(blob)
     const anchor = document.createElement('a')
     anchor.href = url
-    anchor.download = `巡检报告_${new Date().toISOString().slice(0, 10)}.xlsx`
+    anchor.download = `巡检报告_${localDay(new Date())}.xlsx`
     anchor.click()
     URL.revokeObjectURL(url)
   } catch { /* 请求层展示错误 */ }

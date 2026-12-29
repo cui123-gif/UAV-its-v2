@@ -2,7 +2,8 @@
 from functools import lru_cache
 from pathlib import Path
 
-from pydantic import model_validator
+from dotenv import dotenv_values
+from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 BASE_DIR = Path(__file__).resolve().parents[2]  # backend/
@@ -31,10 +32,13 @@ class Settings(BaseSettings):
     ai_iou_threshold: float = 0.45
     video_dedup_iou: float = 0.50
     video_dedup_ratio: float = 0.70
+    deepseek_api_key: str = Field(default_factory=lambda: (
+        dotenv_values(BASE_DIR.parent / ".env", interpolate=False).get("DEEPSEEK_API_KEY") or ""
+    ), repr=False)
     llm_enabled: bool = False
     llm_base_url: str = "https://api.deepseek.com/v1"
-    llm_api_key: str = ""
-    llm_model: str = "deepseek-chat"
+    llm_api_key: str = Field(default="", repr=False)
+    llm_model: str = "deepseek-flash"
     llm_timeout_seconds: float = 40.0
 
     llm_vision_enabled: bool = False
@@ -56,6 +60,8 @@ class Settings(BaseSettings):
     video_max_mb: int = 1024
     video_private_dir: str = "private_uploads"
     video_max_sampled_frames: int = 900
+    video_worker_external: bool = False
+    video_worker_timeout_seconds: int = Field(default=300, ge=120)
 
     redis_url: str = ""
     redis_key_prefix: str = "uav_its"
@@ -77,6 +83,11 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def validate_production_credentials(self):
+        if self.deepseek_api_key.strip():
+            self.llm_enabled = True
+            self.llm_api_key = self.deepseek_api_key.strip()
+            self.llm_base_url = "https://api.deepseek.com"
+            self.llm_model = "deepseek-flash"
         if self.app_env.strip().lower() == "prod":
             if len(self.jwt_secret) < 32 or self.jwt_secret == "dev-only-change-me":
                 raise ValueError("生产环境必须设置至少 32 字符的 JWT_SECRET")

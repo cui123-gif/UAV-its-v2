@@ -66,18 +66,26 @@ class Device(Base, IdMixin, TimeMixin):
     code: Mapped[str] = mapped_column(String(30), unique=True, nullable=False)
     name: Mapped[str] = mapped_column(String(100), nullable=False)
     model: Mapped[str | None] = mapped_column(String(60))
+    manufacturer: Mapped[str | None] = mapped_column(String(60))
     sn: Mapped[str | None] = mapped_column(String(60))
+    payload: Mapped[str | None] = mapped_column(String(100))
+    firmware_version: Mapped[str | None] = mapped_column(String(60))
+    keeper: Mapped[str | None] = mapped_column(String(60))
     status: Mapped[str] = mapped_column(String(20), default="idle", server_default="idle")
     max_endurance_min: Mapped[int | None] = mapped_column()
     last_maintain_at: Mapped[object | None] = mapped_column(Date)
+    maintenance_cycle_days: Mapped[int | None] = mapped_column()
     remark: Mapped[str | None] = mapped_column(String(255))
 
     def to_dict(self) -> dict:
         return {
             "id": self.id, "code": self.code, "name": self.name, "model": self.model,
-            "sn": self.sn, "status": self.status,
+            "manufacturer": self.manufacturer, "sn": self.sn, "payload": self.payload,
+            "firmware_version": self.firmware_version, "keeper": self.keeper,
+            "status": self.status,
             "max_endurance_min": self.max_endurance_min,
             "last_maintain_at": str(self.last_maintain_at) if self.last_maintain_at else None,
+            "maintenance_cycle_days": self.maintenance_cycle_days,
             "remark": self.remark,
         }
 

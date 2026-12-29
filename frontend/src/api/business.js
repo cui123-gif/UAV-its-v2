@@ -41,8 +41,20 @@ export const detectionsApi = {
 
 export const reviewsApi = {
   queue: (params) => request.get('/reviews/queue', { params }),
+  submitResults: (data) => request.post('/reviews/submissions', data),
+  submissions: (params) => request.get('/reviews/submissions', { params }),
+  confirmEmpty: (id) => request.post(`/reviews/submissions/${id}/confirm-empty`),
   list: (params) => request.get('/reviews', { params }),
   submit: (data) => request.post('/reviews', data),
+}
+
+export const maintenanceApi = {
+  candidates: (params) => request.get('/maintenance-manuals/candidates', { params }),
+  get: (id) => request.get(`/maintenance-manuals/${id}`),
+  generate: (data) => request.post('/maintenance-manuals/generate', data, { timeout: 125000 }),
+  save: (id, data) => request.put(`/maintenance-manuals/${id}`, data),
+  submit: (id, data) => request.post(`/maintenance-manuals/${id}/submit`, data),
+  assignees: () => request.get('/maintenance-manuals/assignees'),
 }
 
 export const assessmentsApi = {
@@ -81,7 +93,7 @@ export const reportApi = {
 }
 
 export const dashboardApi = {
-  stats: () => request.get('/dashboard/stats'),
+  stats: (params) => request.get('/dashboard/stats', { params }),
   todos: () => request.get('/dashboard/todos'),
 }
 
@@ -100,7 +112,7 @@ export const videoInspectionsApi = {
 
 export const aiApi = {
   status: () => request.get('/ai/status', { timeout: 40000 }),
-  chat: (data) => request.post('/ai/chat', data, { timeout: 40000 }),
+  chat: (data) => request.post('/ai/chat', data, { timeout: 125000 }),
   report: (data) => request.post('/ai/report', data, { timeout: 40000 }),
   screen: (data) => request.post('/ai/screen', data, { timeout: 60000 }),
   screenProgress: (jobId) => request.get(`/ai/screen/${jobId}/progress`),
